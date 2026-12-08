@@ -1,0 +1,128 @@
+import crypto from "crypto";
+import { NextRequest, NextResponse } from "next/server";
+import { ensureSeeded, getAllProducts, getDb } from "@/lib/db";
+import { getSessionUser } from "@/lib/auth";
+import { ClaimVerificationState, ProductCategory } from "@/lib/types";
+
+export async function GET(req: NextRequest) {
+  try {
+    const includeDrafts = req.nextUrl.searchParams.get("includeDrafts") === "true";
+    const session = getSessionUser();
+    const products = await getAllProducts(includeDrafts, session?.id ?? null);
+    return NextResponse.json({ products });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to load products" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    await ensureSeeded();
+    const session = getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: "Authentication required (SIWE or Demo Seller)" }, { status: 401 });
+    }
+
+    const body = (await req.json()) as {
+      title?: string;
+      description?: string;
+      category?: ProductCategory;
+      pricePol?: number;
+      inrPrice?: number;
+      imageUrl?: string;
+      status?: "published" | "draft";
+      claims?: { claimText: string; status: ClaimVerificationState; reason: string; credentialId?: string | null }[];
+      aiReport?: { engine: string; overallRisk: "low" | "medium" | "high"; summary: string; reportJson: Record<string, unknown> };
+    };
+
+    if (!body.title?.trim() || !body.description?.trim()) {
+      return NextResponse.json({ error: "Product title and description are required" }, { status: 400 });
+    }
+    const pricePol = Number(body.pricePol);
+    if (!Number.isFinite(pricePol) || pricePol <= 0 || pricePol > 0.05) {
+      return NextResponse.json({ error: "Price must be between 0.001 and 0.05 POL" }, { status: 400 });
+    }
+
+    const db = getDb();
+    let sellerRow = db
+      .prepare("SELECT id FROM seller_profiles WHERE user_id = ?")
+      .get(session.id) as { id: string } | undefined;
+
+    const now = new Date().toISOString();
+    if (!sellerRow) {
+      const sellerId = `seller-${crypto.randomUUID().slice(0, 8)}`;
+      db.prepare(
+        "INSERT INTO seller_profiles (id, user_id, shop_name, location, description, verified, rating, created_at) VALUES (?, ?, ?, ?, ?, 0, 4.5, ?)"
+      ).run(sellerId, session.id, session.displayName, "India", "Independent TrustCart seller.", now);
+      sellerRow = { id: sellerId };
+    }
+
+    const productId = `prod-${crypto.randomUUID().slice(0, 8)}`;
+    const inrPrice = Number(body.inrPrice) > 0 ? Math.round(Number(body.inrPrice)) : Math.round(pricePol * 20000);
+    const listingStatus = body.status === "draft" ? "draft" : "published";
+
+    const ephemeralUserId = session.isDemo ? session.id : null;
+
+    db.prepare(
+      `INSERT INTO products (id, seller_id, title, description, category, price_pol, inr_price, stock, rating, review_count, status, ephemeral_user_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 25, 4.8, 1, ?, ?, ?)`
+    ).run(
+      productId,
+      sellerRow.id,
+      body.title.trim(),
+      body.description.trim(),
+      body.category || "Other Products",
+      pricePol,
+      inrPrice,
+      listingStatus,
+      ephemeralUserId,
+      now
+    );
+
+    const imgUrl =
+      body.imageUrl?.trim() || "https://images.unsplash.com/photo-1587049352851-8d4e89133924?w=900";
+    db.prepare("INSERT INTO product_images (id, product_id, image_url, sort_order) VALUES (?, ?, ?, 0)").run(
+      `img-${productId}`,
+      productId,
+      imgUrl
+    );
+
+    const claims = Array.isArray(body.claims) ? body.claims : [];
+    claims.forEach((c, idx) => {
+      db.prepare(
+        "INSERT INTO product_claims (id, product_id, claim_text, status, reason, credential_id) VALUES (?, ?, ?, ?, ?, ?)"
+      ).run(
+        `clm-${productId}-${idx}`,
+        productId,
+        c.claimText,
+        c.status,
+        c.reason,
+        c.credentialId || null
+      );
+    });
+
+    if (body.aiReport) {
+      db.prepare(
+        "INSERT INTO verification_reports (id, product_id, engine, overall_risk, summary, report_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+      ).run(
+        `rep-${productId}`,
+        productId,
+        body.aiReport.engine,
+        body.aiReport.overallRisk,
+        body.aiReport.summary,
+        JSON.stringify(body.aiReport.reportJson),
+        now
+      );
+    }
+
+    return NextResponse.json({ id: productId }, { status: 201 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to create product" },
+      { status: 500 }
+    );
+  }
+}

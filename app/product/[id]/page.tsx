@@ -1,0 +1,470 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import Image from "next/image";
+import { useAccount, useChainId, useSendTransaction, useSwitchChain, useWriteContract } from "wagmi";
+import { keccak256, parseEther, toBytes } from "viem";
+import { AMOY_CHAIN_ID, ESCROW_ABI } from "@/lib/wagmi";
+import { ClaimVerificationState, ProductRecord } from "@/lib/types";
+import TrustBadge from "@/components/TrustBadge";
+import ConfirmationModal from "@/components/ConfirmationModal";
+import { toast } from "sonner";
+import {
+  AlertOctagon,
+  ArrowLeft,
+  CheckCircle2,
+  Copy,
+  ShieldCheck,
+  Sparkles,
+  Star,
+  Trash2,
+} from "lucide-react";
+
+const claimBadgeStyle: Record<ClaimVerificationState, string> = {
+  verified: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  unverified: "bg-amber-50 text-amber-700 border-amber-200",
+  mismatch: "bg-orange-50 text-orange-700 border-orange-200",
+  expired: "bg-slate-100 text-slate-600 border-slate-200",
+  revoked: "bg-red-50 text-red-700 border-red-200",
+};
+
+const claimBadgeLabel: Record<ClaimVerificationState, string> = {
+  verified: "Verified",
+  unverified: "Unverified",
+  mismatch: "Mismatch",
+  expired: "Expired",
+  revoked: "Revoked",
+};
+
+export default function ProductDetailsPage() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const { address, isConnected } = useAccount();
+  const chainId = useChainId();
+  const { switchChainAsync } = useSwitchChain();
+  const { sendTransactionAsync } = useSendTransaction();
+  const { writeContractAsync } = useWriteContract();
+
+  const [product, setProduct] = useState<ProductRecord | null>(null);
+  const [sessionUser, setSessionUser] = useState<{ id: string; role: string; walletAddress: string } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [verifyResults, setVerifyResults] = useState<Record<string, { valid: boolean; signatureValid: boolean; expired: boolean; revoked: boolean; verifiedAt: string }>>({});
+  const [liveAi, setLiveAi] = useState<{ engine: string; overallRisk: string; summary: string } | null>(null);
+  const [aiChecking, setAiChecking] = useState(false);
+  const [showJsonId, setShowJsonId] = useState<string | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [paying, setPaying] = useState(false);
+
+  useEffect(() => {
+    Promise.all([
+      fetch(`/api/products/${id}`).then((r) => (r.ok ? r.json() : null)),
+      fetch("/api/auth/session").then((r) => r.json()),
+    ])
+      .then(([pData, sData]) => {
+        setProduct(pData?.product || null);
+        setSessionUser(sData?.user || null);
+      })
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  const verifySignature = async (credentialId: string) => {
+    try {
+      const res = await fetch("/api/credentials/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ credentialId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Verification failed");
+      setVerifyResults((prev) => ({ ...prev, [credentialId]: data }));
+      if (data.valid) {
+        toast.success(`Cryptographic ES256 signature valid for ${credentialId}`);
+      } else if (data.revoked) {
+        toast.error(`${credentialId} is REVOKED`);
+      } else if (data.expired) {
+        toast.warning(`${credentialId} is EXPIRED`);
+      } else {
+        toast.error(`Signature invalid for ${credentialId}`);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to verify credential");
+    }
+  };
+
+  const runBuyerAiCheck = async () => {
+    if (!product) return;
+    setAiChecking(true);
+    try {
+      const res = await fetch("/api/ai/verify-claims", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          product: product.title,
+          description: product.description,
+          claims: product.claims.map((c) => c.claimText),
+          credentialIds: product.credentials.map((c) => c.id),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || "AI service unavailable");
+        return;
+      }
+      setLiveAi(data);
+      toast.success("Live Gemini AI claim analysis complete");
+    } finally {
+      setAiChecking(false);
+    }
+  };
+
+  const handleEscrowPayment = async () => {
+    if (!product) return;
+    setPaying(true);
+    try {
+      let paymentMode: "onchain" | "simulated" = "simulated";
+      let txHash: string | undefined;
+      const escrowAddress = process.env.NEXT_PUBLIC_ESCROW_ADDRESS as `0x${string}` | undefined;
+
+      if (isConnected && address) {
+        if (chainId !== AMOY_CHAIN_ID) {
+          await switchChainAsync({ chainId: AMOY_CHAIN_ID });
+        }
+        if (/^0x[a-fA-F0-9]{40}$/.test(product.sellerWallet)) {
+          try {
+            if (escrowAddress && /^0x[a-fA-F0-9]{40}$/.test(escrowAddress)) {
+              const orderKey = keccak256(toBytes(`${product.id}-${Date.now()}`));
+              txHash = await writeContractAsync({
+                address: escrowAddress,
+                abi: ESCROW_ABI,
+                functionName: "createEscrow",
+                args: [orderKey, product.sellerWallet as `0x${string}`],
+                value: parseEther(product.pricePol.toFixed(4)),
+              });
+            } else {
+              txHash = await sendTransactionAsync({
+                to: product.sellerWallet as `0x${string}`,
+                value: parseEther(product.pricePol.toFixed(4)),
+              });
+            }
+            paymentMode = "onchain";
+          } catch (txErr) {
+            const msg = txErr instanceof Error ? txErr.message : "Wallet transaction rejected";
+            toast.error(msg);
+            setPaying(false);
+            return;
+          }
+        }
+      }
+
+      const res = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productId: product.id,
+          paymentMode,
+          txHash,
+          buyerWallet: address,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Order creation failed");
+
+      setModalOpen(false);
+      toast.success(
+        paymentMode === "onchain"
+          ? "Polygon Amoy escrow funded!"
+          : "Simulated escrow funded (demo mode)"
+      );
+      router.push(`/orders/${data.id}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Checkout failed");
+    } finally {
+      setPaying(false);
+    }
+  };
+
+  if (loading) {
+    return <div className="max-w-6xl mx-auto card p-12 text-center text-neutral-500">Loading product passport...</div>;
+  }
+
+  if (!product) {
+    return (
+      <div className="max-w-lg mx-auto card p-10 text-center mt-8">
+        <h1 className="text-xl font-bold">Product not found</h1>
+        <p className="text-sm text-neutral-500 mt-2">This listing does not exist in the TrustCart database.</p>
+        <Link href="/marketplace" className="btn btn-primary mt-5">
+          Back to Marketplace
+        </Link>
+      </div>
+    );
+  }
+
+  const isRevoked = product.trustStatus === "revoked";
+  const isOwnerOrAdmin =
+    Boolean(sessionUser) &&
+    (sessionUser?.role === "admin" ||
+      product.sellerWallet.toLowerCase() === sessionUser?.walletAddress?.toLowerCase());
+
+  const removePublishedProduct = async () => {
+    const res = await fetch(`/api/products/${product.id}`, { method: "DELETE" });
+    const d = await res.json();
+    if (!res.ok) {
+      toast.error(d.error || "Failed to remove product");
+      return;
+    }
+    toast.success(`Removed "${product.title}" from marketplace`);
+    router.push("/seller/dashboard");
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto">
+      <Link
+        href="/marketplace"
+        className="inline-flex items-center gap-1.5 text-sm font-medium text-neutral-500 hover:text-neutral-900 mb-6"
+      >
+        <ArrowLeft size={15} /> Back to Marketplace
+      </Link>
+
+      <div className="grid lg:grid-cols-2 gap-10 items-start">
+        <div className="relative aspect-square rounded-3xl overflow-hidden bg-neutral-100 border border-neutral-200">
+          <Image src={product.imageUrl} alt={product.title} fill unoptimized className="object-cover" />
+        </div>
+
+        <div>
+          <div className="flex flex-wrap items-center gap-2.5 text-xs">
+            <span className="rounded-full bg-neutral-100 px-3 py-1 font-semibold uppercase tracking-wider text-neutral-600">
+              {product.category}
+            </span>
+            <TrustBadge status={product.trustStatus} />
+            <span className="text-neutral-400">{product.stock} in stock</span>
+          </div>
+
+          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-900 mt-3">
+            {product.title}
+          </h1>
+
+          <div className="flex items-center gap-3 mt-3">
+            <span className="text-2xl font-extrabold text-neutral-900">
+              ₹{product.inrPrice.toLocaleString("en-IN")}
+            </span>
+            <span className="text-sm font-semibold text-blue-700">({product.pricePol.toFixed(3)} POL)</span>
+            <span className="inline-flex items-center gap-1 text-sm font-semibold text-neutral-700">
+              <Star size={14} className="fill-neutral-900 text-neutral-900" />
+              {product.rating.toFixed(1)} ({product.reviewCount})
+            </span>
+          </div>
+
+          <p className="text-neutral-600 mt-4 leading-relaxed">{product.description}</p>
+
+          {/* Seller DID & Status */}
+          <div className="card p-5 mt-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Seller</p>
+                <p className="font-bold text-base text-neutral-900 mt-1">{product.sellerName}</p>
+                <p className="text-xs text-neutral-500 mt-0.5">{product.sellerLocation}</p>
+                <p className="font-mono text-[11px] text-neutral-400 mt-1 break-all">{product.sellerDid}</p>
+              </div>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold border ${
+                  product.sellerVerified
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    : "bg-amber-50 text-amber-700 border-amber-200"
+                }`}
+              >
+                <CheckCircle2 size={12} /> {product.sellerVerified ? "Verified Seller" : "Unverified Seller"}
+              </span>
+            </div>
+          </div>
+
+          {isRevoked && (
+            <div className="rounded-2xl border border-red-200 bg-red-50 p-4 mt-5 flex gap-3 items-start text-sm text-red-800">
+              <AlertOctagon size={18} className="shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">Purchase blocked · Credential revoked</p>
+                <p className="text-xs mt-1">
+                  An attached credential was revoked by its issuer. Escrow checkout is disabled for buyer safety.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <button
+            disabled={isRevoked}
+            onClick={() => {
+              if (!sessionUser) {
+                toast.error("Please log in first to purchase products");
+                router.push("/login");
+                return;
+              }
+              setModalOpen(true);
+            }}
+            className="btn btn-primary bg-blue-600 hover:bg-blue-700 w-full mt-6 py-3.5 text-base disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {isRevoked
+              ? "Escrow Disabled (Revoked Credential)"
+              : !sessionUser
+              ? "Login Required to Purchase"
+              : isConnected
+              ? "Purchase with Polygon Amoy Escrow"
+              : "Purchase with Simulated Escrow (Demo)"}
+          </button>
+
+          <p className="text-xs text-neutral-400 mt-2.5 text-center">
+            {isConnected
+              ? "Connected wallet will prompt for explicit transaction confirmation (0.05 POL max cap)."
+              : "Connect MetaMask for Amoy testnet tx, or proceed in clearly labelled simulated escrow mode."}
+          </p>
+
+          {isOwnerOrAdmin && (
+            <button
+              onClick={removePublishedProduct}
+              className="btn btn-secondary text-red-600 border-red-200 hover:bg-red-50 w-full mt-3 py-2.5 text-sm"
+            >
+              <Trash2 size={15} /> Remove Published Product
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Verification Table + AI Report + Underlying Credentials */}
+      <div className="grid lg:grid-cols-2 gap-6 mt-10">
+        <section className="card p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <h2 className="font-bold text-lg text-neutral-900">Claim Verification Table</h2>
+            <button
+              onClick={runBuyerAiCheck}
+              disabled={aiChecking}
+              className="btn btn-secondary !py-1.5 !px-3 text-xs text-blue-700"
+            >
+              <Sparkles size={13} /> {aiChecking ? "Analyzing..." : "Run Live AI Analysis"}
+            </button>
+          </div>
+
+          <div className="overflow-x-auto border border-neutral-200 rounded-2xl">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-neutral-50 text-neutral-500 text-xs uppercase">
+                <tr>
+                  <th className="py-3 px-4">Claim</th>
+                  <th className="py-3 px-4">Verification</th>
+                  <th className="py-3 px-4">Reason</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-100">
+                {product.claims.map((c) => (
+                  <tr key={c.id}>
+                    <td className="py-3 px-4 font-semibold text-neutral-900">{c.claimText}</td>
+                    <td className="py-3 px-4">
+                      <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${claimBadgeStyle[c.status]}`}>
+                        {claimBadgeLabel[c.status]}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-xs text-neutral-600">{c.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {(liveAi || product.latestAiReport) && (
+            <div className="mt-4 rounded-2xl bg-neutral-50 border border-neutral-200 p-4 text-xs text-neutral-600">
+              <p className="font-bold text-neutral-900">
+                AI Analysis Summary ({(liveAi || product.latestAiReport)?.engine}) · Risk:{" "}
+                {(liveAi || product.latestAiReport)?.overallRisk.toUpperCase()}
+              </p>
+              <p className="mt-1">{(liveAi || product.latestAiReport)?.summary}</p>
+            </div>
+          )}
+        </section>
+
+        <section className="card p-6">
+          <h2 className="font-bold text-lg text-neutral-900 mb-4">Underlying Verifiable Credentials</h2>
+          {product.credentials.length === 0 ? (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+              No credentials are attached to this listing.
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {product.credentials.map((cred) => {
+                const v = verifyResults[cred.id];
+                return (
+                  <div key={cred.id} className="rounded-2xl border border-neutral-200 p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-sm text-neutral-900">{cred.name}</p>
+                        <p className="font-mono text-xs text-neutral-500">{cred.id}</p>
+                        <p className="text-xs text-neutral-500 mt-1">Issuer: {cred.issuerName}</p>
+                        <p className="text-xs text-neutral-400">
+                          Expires: {cred.expiresAt.slice(0, 10)} · {cred.isDemo ? "Demo VC (ES256 Signed)" : "Production VC"}
+                        </p>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => verifySignature(cred.id)}
+                          className="btn btn-secondary !py-1.5 !px-3 text-xs"
+                        >
+                          <ShieldCheck size={13} /> Verify Signature
+                        </button>
+                        <button
+                          onClick={() => setShowJsonId(showJsonId === cred.id ? null : cred.id)}
+                          className="btn btn-secondary !py-1.5 !px-3 text-xs"
+                        >
+                          {showJsonId === cred.id ? "Hide VC" : "Inspect VC"}
+                        </button>
+                      </div>
+                    </div>
+
+                    {v && (
+                      <div className="mt-3 rounded-xl bg-neutral-50 border border-neutral-200 p-3 text-xs space-y-1">
+                        <p>
+                          ES256 Signature:{" "}
+                          <b className={v.signatureValid ? "text-emerald-700" : "text-red-600"}>
+                            {v.signatureValid ? "✓ Cryptographically Valid" : "✗ Invalid"}
+                          </b>
+                        </p>
+                        <p>
+                          Revocation: <b className={v.revoked ? "text-red-600" : "text-emerald-700"}>{v.revoked ? "✗ Revoked" : "✓ Active"}</b> ·
+                          Expiration: <b className={v.expired ? "text-amber-700" : "text-emerald-700"}>{v.expired ? "Expired" : "Valid"}</b>
+                        </p>
+                      </div>
+                    )}
+
+                    {showJsonId === cred.id && (
+                      <div className="relative mt-3">
+                        <button
+                          aria-label="Copy VC JSON"
+                          onClick={() => {
+                            navigator.clipboard.writeText(JSON.stringify(cred.vcJson, null, 2));
+                            toast.success("VC JSON copied");
+                          }}
+                          className="absolute right-2 top-2 btn btn-secondary !p-1.5 text-xs"
+                        >
+                          <Copy size={13} />
+                        </button>
+                        <pre className="rounded-xl bg-neutral-950 text-emerald-300 p-3 pt-10 text-[11px] overflow-auto max-h-56">
+                          {JSON.stringify(cred.vcJson, null, 2)}
+                        </pre>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+
+      <ConfirmationModal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        onConfirm={handleEscrowPayment}
+        product={product.title}
+        seller={product.sellerWallet}
+        amount={product.pricePol}
+        loading={paying}
+      />
+    </div>
+  );
+}
