@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ensureSeeded, getCredentialByIdSync, getDb, getOrCreateIssuerKey } from "@/lib/db";
 import { verifyW3CJwtVc } from "@/lib/vc";
+import { readOnChainCredentialStatus } from "@/lib/contracts";
 
 export async function POST(req: NextRequest) {
   try {
@@ -11,7 +12,8 @@ export async function POST(req: NextRequest) {
 
     let jwt = body.jwt?.trim() || "";
     let isRevokedInDb = false;
-    let credentialId = body.credentialId?.trim() || "";
+    let onChainTxHash: string | null = null;
+    const credentialId = body.credentialId?.trim() || "";
 
     if (credentialId) {
       const cred = getCredentialByIdSync(db, credentialId);
@@ -20,21 +22,31 @@ export async function POST(req: NextRequest) {
       }
       jwt = cred.jwt;
       isRevokedInDb = cred.revoked;
+      onChainTxHash = cred.onChainTxHash;
     }
 
     if (!jwt) {
       return NextResponse.json({ error: "credentialId or jwt is required" }, { status: 400 });
     }
 
+    const onChain = credentialId ? await readOnChainCredentialStatus(credentialId) : null;
+    const effectiveRevoked = isRevokedInDb || Boolean(onChain?.recorded && onChain.revoked);
+
     const result = await verifyW3CJwtVc({
       jwt,
       publicJwk: keyMaterial.publicJwk,
-      isRevokedInDb,
+      isRevokedInDb: effectiveRevoked,
     });
 
     return NextResponse.json({
       credentialId: credentialId || null,
       ...result,
+      onChain: onChain
+        ? {
+            ...onChain,
+            txHash: onChainTxHash,
+          }
+        : null,
       publicJwkKid: keyMaterial.kid,
       verifiedAt: new Date().toISOString(),
     });

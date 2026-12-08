@@ -2,6 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useAccount, useChainId, usePublicClient, useSwitchChain, useWriteContract } from "wagmi";
+import { AMOY_CHAIN_ID, REGISTRY_ABI } from "@/lib/wagmi";
+import { getRegistryAddress, isValidEvmAddress } from "@/lib/contracts";
+import { anchorCredentialOnChain, revokeCredentialOnChainIfRecorded } from "@/lib/onchainClient";
 import { CredentialRecord, OrderRecord, ProductRecord, SessionUser } from "@/lib/types";
 import { toast } from "sonner";
 import {
@@ -104,6 +108,13 @@ function shortDid(did?: string | null) {
 }
 
 export default function AdminDashboardPage() {
+  const { address, isConnected } = useAccount();
+  const chainId = useChainId();
+  const publicClient = usePublicClient({ chainId: AMOY_CHAIN_ID });
+  const { switchChainAsync } = useSwitchChain();
+  const { writeContractAsync } = useWriteContract();
+  const registryAddress = getRegistryAddress();
+
   const [data, setData] = useState<AdminData | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -151,6 +162,34 @@ export default function AdminDashboardPage() {
   }, [loadAdmin, selectedSellerId]);
 
   const addIssuer = async () => {
+    if (registryAddress && isConnected && address && publicClient && isValidEvmAddress(issuerWallet) && issuerName.trim()) {
+      try {
+        const ownerAddr = await publicClient.readContract({
+          address: registryAddress,
+          abi: REGISTRY_ABI,
+          functionName: "owner",
+        });
+        if (ownerAddr.toLowerCase() === address.toLowerCase()) {
+          if (chainId !== AMOY_CHAIN_ID) {
+            await switchChainAsync({ chainId: AMOY_CHAIN_ID });
+          }
+          const txHash = await writeContractAsync({
+            address: registryAddress,
+            abi: REGISTRY_ABI,
+            functionName: "setIssuer",
+            args: [issuerWallet.trim() as `0x${string}`, true, issuerName.trim()],
+          });
+          const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash as `0x${string}` });
+          if (receipt.status !== "success") {
+            throw new Error("On-chain setIssuer reverted");
+          }
+        }
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "On-chain issuer registration failed");
+        return;
+      }
+    }
+
     const res = await fetch("/api/admin", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -168,6 +207,42 @@ export default function AdminDashboardPage() {
   };
 
   const toggleIssuer = async (issuerId: string) => {
+    const target = data?.issuers.find((i) => i.id === issuerId);
+    if (
+      target &&
+      registryAddress &&
+      isConnected &&
+      address &&
+      publicClient &&
+      isValidEvmAddress(target.wallet_address)
+    ) {
+      try {
+        const ownerAddr = await publicClient.readContract({
+          address: registryAddress,
+          abi: REGISTRY_ABI,
+          functionName: "owner",
+        });
+        if (ownerAddr.toLowerCase() === address.toLowerCase()) {
+          if (chainId !== AMOY_CHAIN_ID) {
+            await switchChainAsync({ chainId: AMOY_CHAIN_ID });
+          }
+          const txHash = await writeContractAsync({
+            address: registryAddress,
+            abi: REGISTRY_ABI,
+            functionName: "setIssuer",
+            args: [target.wallet_address as `0x${string}`, !target.active, target.name],
+          });
+          const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash as `0x${string}` });
+          if (receipt.status !== "success") {
+            throw new Error("On-chain setIssuer reverted");
+          }
+        }
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "On-chain issuer update failed");
+        return;
+      }
+    }
+
     await fetch("/api/admin", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -192,14 +267,62 @@ export default function AdminDashboardPage() {
     loadAdmin(selectedSellerId, true);
   };
 
+  const anchorCredential = async (cred: CredentialRecord) => {
+    try {
+      const res = await anchorCredentialOnChain({
+        credentialId: cred.id,
+        holderDid: cred.holderDid,
+        expiresAt: cred.expiresAt,
+        address,
+        isConnected,
+        chainId,
+        switchChainAsync,
+        writeContractAsync,
+        publicClient,
+      });
+      if (res.reason === "not_configured") {
+        toast.error("Connect an active issuer wallet on Polygon Amoy to anchor credentials.");
+        return;
+      }
+      if (res.reason === "not_issuer") {
+        toast.error("Connected wallet is not an active issuer on CredentialRegistry.");
+        return;
+      }
+      toast.success(`Anchored ${cred.id} on Polygon Amoy`);
+      setInspectedVc(null);
+      loadAdmin(selectedSellerId, true);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "On-chain anchoring failed");
+    }
+  };
+
   const revokeCredential = async (credentialId: string) => {
+    const reason = "Revoked by TrustCart Admin";
+    let txHash: string | undefined;
+
+    try {
+      txHash = await revokeCredentialOnChainIfRecorded({
+        credentialId,
+        reason,
+        address,
+        isConnected,
+        chainId,
+        switchChainAsync,
+        writeContractAsync,
+        publicClient,
+      });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "On-chain revocation failed");
+      return;
+    }
+
     const res = await fetch("/api/credentials/revoke", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ credentialId, reason: "Revoked by TrustCart Admin" }),
+      body: JSON.stringify({ credentialId, reason, txHash }),
     });
     if (res.ok) {
-      toast.success(`Revoked ${credentialId}`);
+      toast.success(txHash ? `Revoked ${credentialId} on-chain & in registry` : `Revoked ${credentialId}`);
       setInspectedVc(null);
       loadAdmin(selectedSellerId, true);
     } else {
@@ -1010,6 +1133,14 @@ export default function AdminDashboardPage() {
                           </p>
                         </div>
                         <div className="flex items-center gap-2">
+                          {registryAddress && isConnected && !c.onChainTxHash && !c.revoked && (
+                            <button
+                              onClick={() => anchorCredential(c)}
+                              className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                            >
+                              Anchor On-Chain
+                            </button>
+                          )}
                           <button
                             onClick={() => setInspectedVc(c)}
                             className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
@@ -1251,6 +1382,14 @@ export default function AdminDashboardPage() {
             </pre>
 
             <div className="flex justify-end gap-2">
+              {registryAddress && isConnected && !inspectedVc.onChainTxHash && !inspectedVc.revoked && (
+                <button
+                  onClick={() => anchorCredential(inspectedVc)}
+                  className="rounded-full bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 text-xs font-semibold"
+                >
+                  Anchor On-Chain
+                </button>
+              )}
               {!inspectedVc.revoked && (
                 <button
                   onClick={() => revokeCredential(inspectedVc.id)}

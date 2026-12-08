@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import { ensureSeeded, getAllCredentials, getOrCreateIssuerKey } from "@/lib/db";
 import { verifyW3CJwtVc } from "@/lib/vc";
+import { readOnChainCredentialStatus } from "@/lib/contracts";
 import { ClaimVerificationState } from "@/lib/types";
 
 export async function POST(req: NextRequest) {
@@ -37,10 +38,11 @@ export async function POST(req: NextRequest) {
     // Cryptographically verify each attached credential before passing context to Gemini
     const verifiedCredentials = await Promise.all(
       selectedCreds.map(async (c) => {
+        const onChain = await readOnChainCredentialStatus(c.id);
         const check = await verifyW3CJwtVc({
           jwt: c.jwt,
           publicJwk: keyMaterial.publicJwk,
-          isRevokedInDb: c.revoked,
+          isRevokedInDb: c.revoked || Boolean(onChain.recorded && onChain.revoked),
         });
         return {
           id: c.id,

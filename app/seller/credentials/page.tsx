@@ -2,11 +2,22 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useAccount, useChainId, usePublicClient, useSwitchChain, useWriteContract } from "wagmi";
+import { AMOY_CHAIN_ID } from "@/lib/wagmi";
+import { getRegistryAddress } from "@/lib/contracts";
+import { anchorCredentialOnChain as anchorCredHelper, revokeCredentialOnChainIfRecorded } from "@/lib/onchainClient";
 import { CredentialRecord } from "@/lib/types";
 import { toast } from "sonner";
-import { CheckCircle2, Copy, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
+import { CheckCircle2, Copy, ExternalLink, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
 
 export default function CredentialManagementPage() {
+  const { address, isConnected } = useAccount();
+  const chainId = useChainId();
+  const publicClient = usePublicClient({ chainId: AMOY_CHAIN_ID });
+  const { switchChainAsync } = useSwitchChain();
+  const { writeContractAsync } = useWriteContract();
+  const registryAddress = getRegistryAddress();
+
   const [credentials, setCredentials] = useState<CredentialRecord[]>([]);
   const [credType, setCredType] = useState<"SellerCredential" | "ProductCredential">("ProductCredential");
   const [name, setName] = useState("Organic & FSSAI Bundle");
@@ -14,7 +25,18 @@ export default function CredentialManagementPage() {
   const [claimsInput, setClaimsInput] = useState("100% Organic, FSSAI Registered");
   const [expDays, setExpDays] = useState("365");
   const [inspectId, setInspectId] = useState<string | null>(null);
-  const [verifyMap, setVerifyMap] = useState<Record<string, { valid: boolean; signatureValid: boolean; expired: boolean; revoked: boolean }>>({});
+  const [verifyMap, setVerifyMap] = useState<
+    Record<
+      string,
+      {
+        valid: boolean;
+        signatureValid: boolean;
+        expired: boolean;
+        revoked: boolean;
+        onChain?: { configured: boolean; recorded: boolean; valid: boolean; revoked: boolean; expired: boolean } | null;
+      }
+    >
+  >({});
 
   const loadCreds = async () => {
     const res = await fetch("/api/credentials");
@@ -25,6 +47,43 @@ export default function CredentialManagementPage() {
   useEffect(() => {
     loadCreds();
   }, []);
+
+  const anchorCredentialOnChain = async (
+    credentialId: string,
+    holderDid: string,
+    expiresAt: string,
+    silentIfNotIssuer = false
+  ) => {
+    try {
+      const res = await anchorCredHelper({
+        credentialId,
+        holderDid,
+        expiresAt,
+        address,
+        isConnected,
+        chainId,
+        switchChainAsync,
+        writeContractAsync,
+        publicClient,
+      });
+      if (res.reason === "not_configured") {
+        if (!silentIfNotIssuer) {
+          toast.error("Connect an active issuer wallet and configure NEXT_PUBLIC_CREDENTIAL_REGISTRY_ADDRESS.");
+        }
+        return;
+      }
+      if (res.reason === "not_issuer") {
+        if (!silentIfNotIssuer) {
+          toast.error("Connected wallet is not an active issuer on CredentialRegistry.");
+        }
+        return;
+      }
+      toast.success(`Anchored ${credentialId} on Polygon Amoy!`);
+      loadCreds();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "On-chain anchoring cancelled or failed");
+    }
+  };
 
   const issueCredential = async () => {
     const res = await fetch("/api/credentials", {
@@ -44,6 +103,9 @@ export default function CredentialManagementPage() {
       return;
     }
     toast.success(`Issued ES256-signed W3C VC (${data.id})`);
+    if (registryAddress && isConnected && address) {
+      await anchorCredentialOnChain(data.id, data.holderDid, data.expiresAt, true);
+    }
     loadCreds();
   };
 
@@ -60,17 +122,36 @@ export default function CredentialManagementPage() {
   };
 
   const revokeCredential = async (credentialId: string) => {
+    const reason = "Revoked via Credential Management";
+    let txHash: string | undefined;
+
+    try {
+      txHash = await revokeCredentialOnChainIfRecorded({
+        credentialId,
+        reason,
+        address,
+        isConnected,
+        chainId,
+        switchChainAsync,
+        writeContractAsync,
+        publicClient,
+      });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "On-chain revocation failed");
+      return;
+    }
+
     const res = await fetch("/api/credentials/revoke", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ credentialId, reason: "Revoked via Credential Management" }),
+      body: JSON.stringify({ credentialId, reason, txHash }),
     });
     const data = await res.json();
     if (!res.ok) {
       toast.error(data.error || "Sign in on /login to revoke credentials");
       return;
     }
-    toast.success(`Revoked ${credentialId}`);
+    toast.success(txHash ? `Revoked ${credentialId} on-chain & in registry` : `Revoked ${credentialId}`);
     loadCreds();
   };
 
@@ -181,9 +262,27 @@ export default function CredentialManagementPage() {
                   <p className="text-xs text-neutral-500 mt-0.5">
                     Claims: <b>{c.claims.join(", ")}</b> · Expires: {c.expiresAt.slice(0, 10)}
                   </p>
+                  {c.onChainTxHash && (
+                    <a
+                      href={`https://amoy.polygonscan.com/tx/${c.onChainTxHash}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-mono text-[11px] text-blue-600 inline-flex items-center gap-1 mt-1 hover:underline"
+                    >
+                      On-Chain Tx: {c.onChainTxHash.slice(0, 18)}... <ExternalLink size={11} />
+                    </a>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap gap-2">
+                  {registryAddress && isConnected && !c.onChainTxHash && !c.revoked && (
+                    <button
+                      onClick={() => anchorCredentialOnChain(c.id, c.holderDid, c.expiresAt)}
+                      className="btn btn-secondary text-blue-700 !py-1.5 !px-3 text-xs"
+                    >
+                      Anchor On-Chain
+                    </button>
+                  )}
                   <button onClick={() => verifyCredential(c.id)} className="btn btn-secondary !py-1.5 !px-3 text-xs">
                     Verify Signature
                   </button>
@@ -205,12 +304,28 @@ export default function CredentialManagementPage() {
               </div>
 
               {v && (
-                <div className="rounded-xl bg-neutral-50 border border-neutral-200 p-3 text-xs">
-                  Cryptographic ES256 Signature:{" "}
-                  <b className={v.signatureValid ? "text-emerald-700" : "text-red-600"}>
-                    {v.signatureValid ? "VALID" : "INVALID"}
-                  </b>{" "}
-                  · Revoked: <b>{String(v.revoked)}</b> · Expired: <b>{String(v.expired)}</b>
+                <div className="rounded-xl bg-neutral-50 border border-neutral-200 p-3 text-xs space-y-1">
+                  <p>
+                    Cryptographic ES256 Signature:{" "}
+                    <b className={v.signatureValid ? "text-emerald-700" : "text-red-600"}>
+                      {v.signatureValid ? "VALID" : "INVALID"}
+                    </b>{" "}
+                    · Revoked: <b>{String(v.revoked)}</b> · Expired: <b>{String(v.expired)}</b>
+                  </p>
+                  {v.onChain?.configured && (
+                    <p>
+                      Polygon Amoy CredentialRegistry:{" "}
+                      <b className={v.onChain.recorded ? (v.onChain.valid ? "text-emerald-700" : "text-red-600") : "text-neutral-600"}>
+                        {!v.onChain.recorded
+                          ? "Not anchored on-chain"
+                          : v.onChain.revoked
+                          ? "REVOKED ON-CHAIN"
+                          : v.onChain.expired
+                          ? "EXPIRED ON-CHAIN"
+                          : "VALID ON-CHAIN"}
+                      </b>
+                    </p>
+                  )}
                 </div>
               )}
 

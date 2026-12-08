@@ -10,6 +10,12 @@ export async function POST(req: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "Authentication required to revoke credentials" }, { status: 401 });
     }
+    if (session.role === "buyer") {
+      return NextResponse.json(
+        { error: "Only sellers or admins can revoke credentials" },
+        { status: 403 }
+      );
+    }
 
     const body = (await req.json()) as { credentialId?: string; reason?: string; txHash?: string };
     if (!body.credentialId?.trim()) {

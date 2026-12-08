@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useAccount, useDisconnect } from "wagmi";
+import { useAccount, useChainId, useDisconnect, usePublicClient, useSwitchChain, useWriteContract } from "wagmi";
+import { AMOY_CHAIN_ID } from "@/lib/wagmi";
+import { executeEscrowActionOnChain } from "@/lib/onchainClient";
 import { OrderRecord, SessionUser } from "@/lib/types";
 import { toast } from "sonner";
 import {
@@ -26,6 +28,10 @@ interface WalletRow {
 
 export default function BuyerDashboardPage() {
   const { address: metamaskAddr, isConnected } = useAccount();
+  const chainId = useChainId();
+  const publicClient = usePublicClient({ chainId: AMOY_CHAIN_ID });
+  const { switchChainAsync } = useSwitchChain();
+  const { writeContractAsync } = useWriteContract();
   const { disconnect } = useDisconnect();
 
   const [user, setUser] = useState<SessionUser | null>(null);
@@ -130,11 +136,30 @@ export default function BuyerDashboardPage() {
     loadData();
   };
 
-  const confirmDelivery = async (orderId: string) => {
-    const res = await fetch(`/api/orders/${orderId}`, {
+  const confirmDelivery = async (order: OrderRecord) => {
+    let txHash: string | undefined;
+
+    if (order.paymentMode === "onchain") {
+      try {
+        txHash = await executeEscrowActionOnChain({
+          action: "DELIVERED",
+          orderIdOrKey: order.onChainOrderId || order.id,
+          isConnected,
+          chainId,
+          switchChainAsync,
+          writeContractAsync,
+          publicClient,
+        });
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Wallet confirmation rejected");
+        return;
+      }
+    }
+
+    const res = await fetch(`/api/orders/${order.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ escrowStatus: "DELIVERED" }),
+      body: JSON.stringify({ escrowStatus: "DELIVERED", txHash }),
     });
     if (!res.ok) {
       toast.error("Failed to confirm delivery");
@@ -325,7 +350,7 @@ export default function BuyerDashboardPage() {
                     </Link>
                     {o.escrowStatus === "SHIPPED" && (
                       <button
-                        onClick={() => confirmDelivery(o.id)}
+                        onClick={() => confirmDelivery(o)}
                         className="btn btn-primary bg-emerald-600 hover:bg-emerald-700 !py-1.5 !px-3 text-xs"
                       >
                         <CheckCircle2 size={13} /> Confirm Delivery
