@@ -1,0 +1,53 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# Dependencies
+node_modules/
+venv/
+.venv/
+__pycache__/
+
+# Build files
+dist/
+build/
+.next/
+out/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Secrets and credentials
+*.pem
+*.key
+*.p12
+service-account*.json
+credentials.json
+secrets/
+
+# Database
+*.sqlite
+*.sqlite3
+*.db
+
+# OS and IDE
+.DS_Store
+.idea/
+.vscode/
+
+# Testing
+coverage/
+
+
+# Local application data
+.data/
+*.db
+*.db-wal
+*.db-shm
+
+# TypeScript build cache
+*.tsbuildinfo
+
