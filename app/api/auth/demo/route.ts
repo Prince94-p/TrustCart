@@ -23,8 +23,10 @@ export async function POST(req: NextRequest) {
     const role: UserRole = body.role === "seller" || body.role === "admin" ? body.role : "buyer";
 
     if (role === "admin") {
-      const expected = process.env.ADMIN_DEMO_SECRET || "trustcart-admin-demo";
-      if (body.adminKey !== expected) {
+      const expected =
+        process.env.ADMIN_DEMO_SECRET ||
+        (process.env.NODE_ENV === "production" ? "" : "trustcart-admin-demo");
+      if (!expected || body.adminKey !== expected) {
         return NextResponse.json(
           { error: "Invalid admin authorization key" },
           { status: 403 }

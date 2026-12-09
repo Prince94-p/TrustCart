@@ -30,11 +30,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Email and password are required" }, { status: 400 });
     }
 
-    const adminEmail = (process.env.ADMIN_EMAIL || "admin@trustcart.demo").toLowerCase();
-    const adminPassword = process.env.ADMIN_PASSWORD || "Admin@1234";
+    const adminEmail = (
+      process.env.ADMIN_EMAIL ||
+      (process.env.NODE_ENV === "production" ? "" : "admin@trustcart.demo")
+    ).toLowerCase();
+    const adminPassword =
+      process.env.ADMIN_PASSWORD ||
+      (process.env.NODE_ENV === "production" ? "" : "Admin@1234");
 
     // Unified Admin login through the same email + password form
-    if (body.mode !== "register" && email === adminEmail) {
+    if (body.mode !== "register" && adminEmail && adminPassword && email === adminEmail) {
       if (password !== adminPassword) {
         return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
       }

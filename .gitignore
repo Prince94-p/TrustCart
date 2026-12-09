@@ -9,3 +9,4 @@ node_modules/
 .env*.local
 contracts/out/
 contracts/cache/
+tsconfig.tsbuildinfo
