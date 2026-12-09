@@ -4,6 +4,8 @@ import { ensureSeeded, getAllCredentials, getCredentialByIdSync, getDb, getOrCre
 import { getSessionUser } from "@/lib/auth";
 import { signW3CJwtVc, toDidPkh } from "@/lib/vc";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   try {
     const credentials = await getAllCredentials();

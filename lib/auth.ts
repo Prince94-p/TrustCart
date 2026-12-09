@@ -19,7 +19,9 @@ export function verifySessionToken(token: string | undefined): SessionUser | nul
   if (parts.length !== 2) return null;
   const [data, sig] = parts;
   const expected = crypto.createHmac("sha256", SECRET).update(data).digest("base64url");
-  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expected);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
   try {
     return JSON.parse(Buffer.from(data, "base64url").toString("utf8")) as SessionUser;
   } catch {
