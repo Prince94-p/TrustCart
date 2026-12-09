@@ -7,7 +7,7 @@ import Image from "next/image";
 import { useAccount, useChainId, usePublicClient, useSwitchChain, useWriteContract } from "wagmi";
 import { parseEther } from "viem";
 import { AMOY_CHAIN_ID, ESCROW_ABI } from "@/lib/wagmi";
-import { getEscrowAddress, isValidEvmAddress, toBytes32Key } from "@/lib/contracts";
+import { getEscrowAddress, toBytes32Key, toChecksumAddress } from "@/lib/contracts";
 import { ClaimVerificationState, ProductRecord } from "@/lib/types";
 import TrustBadge from "@/components/TrustBadge";
 import ConfirmationModal from "@/components/ConfirmationModal";
@@ -150,13 +150,14 @@ export default function ProductDetailsPage() {
       let onChainOrderId: string | undefined;
 
       if (isConnected && address) {
+        const checksumSeller = toChecksumAddress(product.sellerWallet);
         if (!escrowAddress) {
           toast.info("Escrow contract address not configured in .env.local; proceeding in simulated escrow mode.");
-        } else if (!isValidEvmAddress(product.sellerWallet)) {
+        } else if (!checksumSeller) {
           toast.error("Seller wallet is not a valid EVM address for on-chain escrow.");
           setPaying(false);
           return;
-        } else if (product.sellerWallet.toLowerCase() === address.toLowerCase()) {
+        } else if (checksumSeller.toLowerCase() === address.toLowerCase()) {
           toast.error("Buyer and seller wallets cannot be the same for on-chain escrow.");
           setPaying(false);
           return;
@@ -170,7 +171,7 @@ export default function ProductDetailsPage() {
               address: escrowAddress,
               abi: ESCROW_ABI,
               functionName: "createEscrow",
-              args: [orderKey, product.sellerWallet],
+              args: [orderKey, checksumSeller],
               value: parseEther(product.pricePol.toFixed(6)),
             });
             if (publicClient) {

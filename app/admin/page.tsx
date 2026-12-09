@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useAccount, useChainId, usePublicClient, useSwitchChain, useWriteContract } from "wagmi";
 import { AMOY_CHAIN_ID, REGISTRY_ABI } from "@/lib/wagmi";
-import { getRegistryAddress, isValidEvmAddress } from "@/lib/contracts";
+import { getRegistryAddress, toChecksumAddress } from "@/lib/contracts";
 import { anchorCredentialOnChain, revokeCredentialOnChainIfRecorded } from "@/lib/onchainClient";
 import { CredentialRecord, OrderRecord, ProductRecord, SessionUser } from "@/lib/types";
 import { toast } from "sonner";
@@ -162,7 +162,8 @@ export default function AdminDashboardPage() {
   }, [loadAdmin, selectedSellerId]);
 
   const addIssuer = async () => {
-    if (registryAddress && isConnected && address && publicClient && isValidEvmAddress(issuerWallet) && issuerName.trim()) {
+    const checksumIssuer = toChecksumAddress(issuerWallet);
+    if (registryAddress && isConnected && address && publicClient && checksumIssuer && issuerName.trim()) {
       try {
         const ownerAddr = await publicClient.readContract({
           address: registryAddress,
@@ -177,7 +178,7 @@ export default function AdminDashboardPage() {
             address: registryAddress,
             abi: REGISTRY_ABI,
             functionName: "setIssuer",
-            args: [issuerWallet.trim() as `0x${string}`, true, issuerName.trim()],
+            args: [checksumIssuer, true, issuerName.trim()],
           });
           const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash as `0x${string}` });
           if (receipt.status !== "success") {
@@ -208,13 +209,14 @@ export default function AdminDashboardPage() {
 
   const toggleIssuer = async (issuerId: string) => {
     const target = data?.issuers.find((i) => i.id === issuerId);
+    const checksumTarget = toChecksumAddress(target?.wallet_address);
     if (
       target &&
       registryAddress &&
       isConnected &&
       address &&
       publicClient &&
-      isValidEvmAddress(target.wallet_address)
+      checksumTarget
     ) {
       try {
         const ownerAddr = await publicClient.readContract({
@@ -230,7 +232,7 @@ export default function AdminDashboardPage() {
             address: registryAddress,
             abi: REGISTRY_ABI,
             functionName: "setIssuer",
-            args: [target.wallet_address as `0x${string}`, !target.active, target.name],
+            args: [checksumTarget, !target.active, target.name],
           });
           const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash as `0x${string}` });
           if (receipt.status !== "success") {

@@ -1,4 +1,4 @@
-import { createPublicClient, http, keccak256, toBytes } from "viem";
+import { createPublicClient, getAddress, http, keccak256, toBytes } from "viem";
 import { polygonAmoy } from "wagmi/chains";
 
 export const AMOY_CHAIN_ID = 80002;
@@ -10,18 +10,21 @@ export function isValidEvmAddress(addr?: string | null): addr is `0x${string}` {
   return Boolean(addr && EVM_ADDRESS_RE.test(addr.trim()));
 }
 
+export function toChecksumAddress(addr?: string | null): `0x${string}` | null {
+  if (!isValidEvmAddress(addr)) return null;
+  return getAddress(addr.trim().toLowerCase());
+}
+
 export function getAmoyRpcUrl(): string {
   return process.env.NEXT_PUBLIC_AMOY_RPC_URL || "https://rpc-amoy.polygon.technology/";
 }
 
 export function getEscrowAddress(): `0x${string}` | null {
-  const addr = process.env.NEXT_PUBLIC_ESCROW_ADDRESS?.trim();
-  return isValidEvmAddress(addr) ? addr : null;
+  return toChecksumAddress(process.env.NEXT_PUBLIC_ESCROW_ADDRESS);
 }
 
 export function getRegistryAddress(): `0x${string}` | null {
-  const addr = process.env.NEXT_PUBLIC_CREDENTIAL_REGISTRY_ADDRESS?.trim();
-  return isValidEvmAddress(addr) ? addr : null;
+  return toChecksumAddress(process.env.NEXT_PUBLIC_CREDENTIAL_REGISTRY_ADDRESS);
 }
 
 export function toBytes32Key(value: string): `0x${string}` {

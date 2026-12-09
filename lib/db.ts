@@ -279,7 +279,7 @@ async function seedDatabase() {
   const keyMaterial = await getOrCreateIssuerKey();
   const now = new Date().toISOString();
 
-  const issuerWallet = "0x99F1A2B3C4D5E6F708192A3B4C5D6E7F8091A2B3";
+  const issuerWallet = "0x99F1a2B3c4D5E6F708192a3b4C5D6E7F8091a2b3";
   const issuerDid = toDidPkh(issuerWallet, 80002);
 
   // Issuers
@@ -291,16 +291,16 @@ async function seedDatabase() {
   ).run(
     "issuer-handloom",
     "All-India Artisan & Handloom Council (Demo)",
-    toDidPkh("0x44A1000000000000000000000000000000001122"),
-    "0x44A1000000000000000000000000000000001122",
+    toDidPkh("0x44a1000000000000000000000000000000001122"),
+    "0x44a1000000000000000000000000000000001122",
     now
   );
 
   // Users + Profiles
   const seller1Wallet = "0x71C7656EC7ab88b098defB751B7401B5f6d8976F";
-  const seller2Wallet = "0x92a1B2C3D4E5F60718293A4B5C6D7E8F901211BC";
-  const seller3Wallet = "0x44d1E2F3A4B5C6D7E8F90123456789ABCDEFA08C";
-  const seller4Wallet = "0x55e2F3A4B5C6D7E8F90123456789ABCDEF123456"; // unverified seller
+  const seller2Wallet = "0x92A1b2C3D4e5F60718293A4b5c6D7E8f901211BC";
+  const seller3Wallet = "0x44D1e2F3a4b5c6D7E8F90123456789abcdefA08C";
+  const seller4Wallet = "0x55e2f3a4b5C6D7e8F90123456789aBcdeF123456"; // unverified seller
   const buyerWallet = "0xBuyer1234567890ABCDEF1234567890ABCDEF1234";
 
   const users = [
