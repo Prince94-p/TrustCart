@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: trustcart
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_PATH
+        value: .data/trustcart.db
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: NEXT_PUBLIC_AMOY_RPC_URL
+        value: https://polygon-amoy-bor-rpc.publicnode.com
+      - key: NEXT_PUBLIC_CREDENTIAL_REGISTRY_ADDRESS
+        value: 0xa1Ff8FaE121c37CaC15Ab04a05fDE0Edc1eF0290
+      - key: NEXT_PUBLIC_ESCROW_ADDRESS
+        value: 0x03b7f4C202150C9461892A56f8cF0dC8ef45FCE9
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ADMIN_WALLETS
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
