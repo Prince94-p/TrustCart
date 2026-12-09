@@ -7,6 +7,7 @@ import { LogOut, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import WalletConnect from "./WalletConnect";
 import { SessionUser } from "@/lib/types";
+import { fetchJsonWithWakeup } from "@/lib/backendHealth";
 
 const publicLinks = [
   { href: "/", label: "Home" },
@@ -44,8 +45,7 @@ export default function Header() {
   const [user, setUser] = useState<SessionUser | null>(null);
 
   const loadSession = () => {
-    fetch("/api/auth/session")
-      .then((r) => r.json())
+    fetchJsonWithWakeup<{ user?: SessionUser | null }>("/api/auth/session")
       .then((d) => setUser(d.user || null))
       .catch(() => {});
   };

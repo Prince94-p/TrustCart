@@ -1,10 +1,10 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { ProductRecord } from "@/lib/types";
 import { CheckCircle2, Star } from "lucide-react";
 import TrustBadge from "./TrustBadge";
+import SafeImage from "./SafeImage";
 
 export default function ProductCard({ product }: { product: ProductRecord }) {
   return (
@@ -13,11 +13,10 @@ export default function ProductCard({ product }: { product: ProductRecord }) {
       className="card overflow-hidden group hover:shadow-md hover:border-blue-200 transition flex flex-col"
     >
       <div className="relative aspect-[4/3] bg-neutral-100 overflow-hidden">
-        <Image
+        <SafeImage
           src={product.imageUrl}
           alt={product.title}
           fill
-          unoptimized
           className="object-cover group-hover:scale-105 transition duration-300"
         />
         <div className="absolute top-3 left-3">

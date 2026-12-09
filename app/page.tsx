@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { motion } from "framer-motion";
 import { ProductRecord } from "@/lib/types";
 import ProductCard from "@/components/ProductCard";
+import SafeImage from "@/components/SafeImage";
+import { fetchJsonWithWakeup } from "@/lib/backendHealth";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -49,10 +50,13 @@ export default function HomePage() {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
   useEffect(() => {
-    fetch("/api/products")
-      .then((r) => r.json())
+    const controller = new AbortController();
+    fetchJsonWithWakeup<{ products?: ProductRecord[] }>("/api/products", {
+      signal: controller.signal,
+    })
       .then((d) => setProducts(d.products || []))
       .catch(() => {});
+    return () => controller.abort();
   }, []);
 
   const showcaseProducts = products.slice(0, 4);
@@ -125,7 +129,7 @@ export default function HomePage() {
                 className="hidden md:block bg-white rounded-2xl border border-neutral-200/80 shadow-lg p-3 -rotate-6 hover:rotate-0 transition duration-300"
               >
                 <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-neutral-100">
-                  <Image src={heroLeft.imageUrl} alt={heroLeft.title} fill unoptimized className="object-cover" />
+                  <SafeImage src={heroLeft.imageUrl} alt={heroLeft.title} fill className="object-cover" />
                 </div>
                 <div className="pt-3 px-1">
                   <p className="font-bold text-sm text-neutral-900 truncate">{heroLeft.title}</p>
@@ -142,7 +146,7 @@ export default function HomePage() {
               className="block bg-white rounded-3xl border border-neutral-200 shadow-xl p-3.5 hover:-translate-y-1 transition duration-300"
             >
               <div className="relative aspect-[4/4] rounded-2xl overflow-hidden bg-neutral-100">
-                <Image src={heroCenter.imageUrl} alt={heroCenter.title} fill unoptimized className="object-cover" />
+                <SafeImage src={heroCenter.imageUrl} alt={heroCenter.title} fill className="object-cover" />
               </div>
               <div className="pt-3.5 px-1">
                 <div className="flex items-center justify-between gap-2">
@@ -167,7 +171,7 @@ export default function HomePage() {
                 className="hidden md:block bg-white rounded-2xl border border-neutral-200/80 shadow-lg p-3 rotate-6 hover:rotate-0 transition duration-300"
               >
                 <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-neutral-100">
-                  <Image src={heroRight.imageUrl} alt={heroRight.title} fill unoptimized className="object-cover" />
+                  <SafeImage src={heroRight.imageUrl} alt={heroRight.title} fill className="object-cover" />
                 </div>
                 <div className="pt-3 px-1">
                   <p className="font-bold text-sm text-neutral-900 truncate">{heroRight.title}</p>
@@ -231,7 +235,7 @@ export default function HomePage() {
                   </div>
 
                   <div className={`relative aspect-[4/3] rounded-2xl overflow-hidden bg-white shadow-sm ${imageLeft ? "md:order-1" : ""}`}>
-                    <Image src={p.imageUrl} alt={p.title} fill unoptimized className="object-cover" />
+                    <SafeImage src={p.imageUrl} alt={p.title} fill className="object-cover" />
                     <div className="absolute inset-x-4 bottom-4 rounded-2xl bg-white/95 backdrop-blur px-4 py-3 flex items-center justify-between shadow-sm">
                       <div>
                         <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">Certificate</p>

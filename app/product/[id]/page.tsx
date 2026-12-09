@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import Image from "next/image";
 import { useAccount, useChainId, usePublicClient, useSwitchChain, useWriteContract } from "wagmi";
 import { parseEther } from "viem";
 import { AMOY_CHAIN_ID, ESCROW_ABI } from "@/lib/wagmi";
@@ -11,6 +10,8 @@ import { getEscrowAddress, toBytes32Key, toChecksumAddress } from "@/lib/contrac
 import { ClaimVerificationState, ProductRecord } from "@/lib/types";
 import TrustBadge from "@/components/TrustBadge";
 import ConfirmationModal from "@/components/ConfirmationModal";
+import SafeImage from "@/components/SafeImage";
+import { fetchJsonWithWakeup } from "@/lib/backendHealth";
 import { toast } from "sonner";
 import {
   AlertOctagon,
@@ -80,15 +81,26 @@ export default function ProductDetailsPage() {
   const [paying, setPaying] = useState(false);
 
   useEffect(() => {
+    const controller = new AbortController();
     Promise.all([
-      fetch(`/api/products/${id}`).then((r) => (r.ok ? r.json() : null)),
-      fetch("/api/auth/session").then((r) => r.json()),
+      fetchJsonWithWakeup<{ product?: ProductRecord }>(`/api/products/${id}`, {
+        signal: controller.signal,
+      }).catch(() => null),
+      fetchJsonWithWakeup<{ user?: { id: string; role: string; walletAddress: string } | null }>(
+        "/api/auth/session",
+        { signal: controller.signal }
+      ).catch(() => null),
     ])
       .then(([pData, sData]) => {
         setProduct(pData?.product || null);
         setSessionUser(sData?.user || null);
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
+    return () => controller.abort();
   }, [id]);
 
   const verifySignature = async (credentialId: string) => {
@@ -263,7 +275,7 @@ export default function ProductDetailsPage() {
 
       <div className="grid lg:grid-cols-2 gap-10 items-start">
         <div className="relative aspect-square rounded-3xl overflow-hidden bg-neutral-100 border border-neutral-200">
-          <Image src={product.imageUrl} alt={product.title} fill unoptimized className="object-cover" />
+          <SafeImage src={product.imageUrl} alt={product.title} fill className="object-cover" />
         </div>
 
         <div>

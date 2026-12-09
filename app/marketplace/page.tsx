@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { PRODUCT_CATEGORIES, ProductRecord } from "@/lib/types";
 import ProductCard from "@/components/ProductCard";
+import { fetchJsonWithWakeup } from "@/lib/backendHealth";
 import { Search, ShieldCheck } from "lucide-react";
 
 export default function MarketplacePage() {
@@ -15,10 +16,18 @@ export default function MarketplacePage() {
   const [verifiedOnly, setVerifiedOnly] = useState(false);
 
   useEffect(() => {
-    fetch("/api/products")
-      .then((r) => r.json())
+    const controller = new AbortController();
+    fetchJsonWithWakeup<{ products?: ProductRecord[] }>("/api/products", {
+      signal: controller.signal,
+    })
       .then((d) => setProducts(d.products || []))
-      .finally(() => setLoading(false));
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
+    return () => controller.abort();
   }, []);
 
   const sellers = useMemo(
