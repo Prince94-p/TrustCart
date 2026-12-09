@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useAccount, useDisconnect } from "wagmi";
+import { useAccount, useChainId, useDisconnect, usePublicClient, useSwitchChain, useWriteContract } from "wagmi";
+import { AMOY_CHAIN_ID } from "@/lib/wagmi";
+import { executeEscrowActionOnChain } from "@/lib/onchainClient";
 import { OrderRecord, ProductRecord, SessionUser } from "@/lib/types";
 import TrustBadge from "@/components/TrustBadge";
 import { toast } from "sonner";
@@ -25,6 +27,10 @@ interface WalletRow {
 
 export default function SellerDashboardPage() {
   const { address: metamaskAddr, isConnected } = useAccount();
+  const chainId = useChainId();
+  const publicClient = usePublicClient({ chainId: AMOY_CHAIN_ID });
+  const { switchChainAsync } = useSwitchChain();
+  const { writeContractAsync } = useWriteContract();
   const { disconnect } = useDisconnect();
 
   const [user, setUser] = useState<SessionUser | null>(null);
@@ -190,15 +196,36 @@ export default function SellerDashboardPage() {
     loadData();
   };
 
-  const markShipped = async (orderId: string) => {
-    const res = await fetch(`/api/orders/${orderId}`, {
+  const markShipped = async (order: OrderRecord) => {
+    let txHash: string | undefined;
+
+    if (order.paymentMode === "onchain") {
+      try {
+        txHash = await executeEscrowActionOnChain({
+          action: "SHIPPED",
+          orderIdOrKey: order.onChainOrderId || order.id,
+          isConnected,
+          chainId,
+          switchChainAsync,
+          writeContractAsync,
+          publicClient,
+        });
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Wallet transaction rejected");
+        return;
+      }
+    }
+
+    const res = await fetch(`/api/orders/${order.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ escrowStatus: "SHIPPED" }),
+      body: JSON.stringify({ escrowStatus: "SHIPPED", txHash }),
     });
     if (res.ok) {
-      toast.success(`Order ${orderId} marked as SHIPPED`);
+      toast.success(`Order ${order.id} marked as SHIPPED`);
       loadData();
+    } else {
+      toast.error("Failed to update order status");
     }
   };
 
@@ -465,7 +492,7 @@ export default function SellerDashboardPage() {
                 <td className="py-3.5 pr-4 font-semibold">{o.escrowStatus}</td>
                 <td className="py-3.5">
                   {o.escrowStatus === "FUNDED" ? (
-                    <button onClick={() => markShipped(o.id)} className="btn btn-primary bg-blue-600 hover:bg-blue-700 !py-1.5 !px-3 text-xs">
+                    <button onClick={() => markShipped(o)} className="btn btn-primary bg-blue-600 hover:bg-blue-700 !py-1.5 !px-3 text-xs">
                       <Truck size={13} /> Mark Shipped
                     </button>
                   ) : (

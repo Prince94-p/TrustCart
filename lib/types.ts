@@ -112,6 +112,7 @@ export interface OrderRecord {
   paymentMode: "onchain" | "simulated";
   escrowStatus: "FUNDED" | "SHIPPED" | "DELIVERED" | "REFUNDED" | "DISPUTED";
   txHash: string;
+  onChainOrderId?: string | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -32,6 +32,7 @@ export async function POST(req: NextRequest) {
       productId?: string;
       paymentMode?: "onchain" | "simulated";
       txHash?: string;
+      onChainOrderId?: string;
       buyerWallet?: string;
     };
 
@@ -70,6 +71,7 @@ export async function POST(req: NextRequest) {
       "0xBuyer1234567890ABCDEF1234567890ABCDEF1234";
 
     const orderId = `order-${1000 + Math.floor(Math.random() * 9000)}`;
+    const onChainOrderId = body.onChainOrderId?.trim() || null;
     const txHash =
       body.txHash?.trim() ||
       `0x${crypto.randomBytes(32).toString("hex")}`;
@@ -109,8 +111,8 @@ export async function POST(req: NextRequest) {
       }
 
       db.prepare(
-        `INSERT INTO orders (id, product_id, buyer_wallet, seller_wallet, amount_pol, payment_mode, escrow_status, tx_hash, ephemeral_user_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'FUNDED', ?, ?, ?, ?)`
+        `INSERT INTO orders (id, product_id, buyer_wallet, seller_wallet, amount_pol, payment_mode, escrow_status, tx_hash, on_chain_order_id, ephemeral_user_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'FUNDED', ?, ?, ?, ?, ?)`
       ).run(
         orderId,
         product.id,
@@ -119,6 +121,7 @@ export async function POST(req: NextRequest) {
         product.pricePol,
         paymentMode,
         txHash,
+        onChainOrderId,
         ephemeralUserId,
         now,
         now

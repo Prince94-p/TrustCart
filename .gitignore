@@ -1,7 +1,11 @@
 node_modules/
+.next/
+.data/
+*.db
+*.db-shm
+*.db-wal
 .env
 .env.local
-.data/
-dist/
-.next/
-*.log
+.env*.local
+contracts/out/
+contracts/cache/

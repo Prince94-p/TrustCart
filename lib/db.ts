@@ -234,6 +234,9 @@ function initSchema(db: Database.Database) {
   if (!orderCols.some((c) => c.name === "ephemeral_user_id")) {
     db.exec("ALTER TABLE orders ADD COLUMN ephemeral_user_id TEXT");
   }
+  if (!orderCols.some((c) => c.name === "on_chain_order_id")) {
+    db.exec("ALTER TABLE orders ADD COLUMN on_chain_order_id TEXT");
+  }
 }
 
 export async function getOrCreateIssuerKey(): Promise<IssuerKeyMaterial> {
@@ -988,6 +991,7 @@ export async function getAllOrders(
     paymentMode: r.payment_mode as "onchain" | "simulated",
     escrowStatus: r.escrow_status as OrderRecord["escrowStatus"],
     txHash: String(r.tx_hash),
+    onChainOrderId: r.on_chain_order_id ? String(r.on_chain_order_id) : null,
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   }));

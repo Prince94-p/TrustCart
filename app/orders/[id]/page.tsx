@@ -3,9 +3,10 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useAccount, useWriteContract } from "wagmi";
-import { keccak256, toBytes } from "viem";
-import { ESCROW_ABI } from "@/lib/wagmi";
+import { useAccount, useChainId, usePublicClient, useReadContract, useSwitchChain, useWriteContract } from "wagmi";
+import { AMOY_CHAIN_ID, ESCROW_ABI } from "@/lib/wagmi";
+import { ESCROW_STATUS_LABELS, getEscrowAddress, toBytes32Key } from "@/lib/contracts";
+import { executeEscrowActionOnChain } from "@/lib/onchainClient";
 import { OrderRecord } from "@/lib/types";
 import OrderTimeline from "@/components/OrderTimeline";
 import { toast } from "sonner";
@@ -14,9 +15,27 @@ import { ArrowLeft, Copy, ExternalLink, ShieldCheck } from "lucide-react";
 export default function OrderEscrowPage() {
   const { id } = useParams<{ id: string }>();
   const { isConnected } = useAccount();
+  const chainId = useChainId();
+  const publicClient = usePublicClient({ chainId: AMOY_CHAIN_ID });
+  const { switchChainAsync } = useSwitchChain();
   const { writeContractAsync } = useWriteContract();
   const [order, setOrder] = useState<OrderRecord | null>(null);
   const [loading, setLoading] = useState(true);
+  const [updating, setUpdating] = useState(false);
+
+  const escrowAddress = getEscrowAddress();
+  const orderKey = order ? toBytes32Key(order.onChainOrderId || order.id) : undefined;
+
+  const { data: onChainEscrow, refetch: refetchOnChain } = useReadContract({
+    address: escrowAddress || undefined,
+    abi: ESCROW_ABI,
+    functionName: "escrows",
+    args: orderKey ? [orderKey] : undefined,
+    chainId: AMOY_CHAIN_ID,
+    query: {
+      enabled: Boolean(escrowAddress && orderKey && order?.paymentMode === "onchain"),
+    },
+  });
 
   const loadOrder = async () => {
     try {
@@ -37,45 +56,47 @@ export default function OrderEscrowPage() {
   }, [id]);
 
   const updateStatus = async (escrowStatus: "SHIPPED" | "DELIVERED" | "REFUNDED" | "DISPUTED") => {
-    if (!order) return;
-    let txHash: string | undefined;
-    const escrowAddress = process.env.NEXT_PUBLIC_ESCROW_ADDRESS as `0x${string}` | undefined;
+    if (!order || updating) return;
+    setUpdating(true);
+    try {
+      let txHash: string | undefined;
 
-    if (
-      escrowStatus === "DELIVERED" &&
-      order.paymentMode === "onchain" &&
-      isConnected &&
-      escrowAddress &&
-      /^0x[a-fA-F0-9]{40}$/.test(escrowAddress)
-    ) {
-      try {
-        txHash = await writeContractAsync({
-          address: escrowAddress,
-          abi: ESCROW_ABI,
-          functionName: "confirmDelivery",
-          args: [keccak256(toBytes(order.id))],
-        });
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Wallet confirmation rejected");
+      if (order.paymentMode === "onchain" && escrowAddress) {
+        try {
+          txHash = await executeEscrowActionOnChain({
+            action: escrowStatus,
+            orderIdOrKey: order.onChainOrderId || order.id,
+            isConnected,
+            chainId,
+            switchChainAsync,
+            writeContractAsync,
+            publicClient,
+          });
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : "Wallet confirmation rejected");
+          return;
+        }
+      }
+
+      const res = await fetch(`/api/orders/${order.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ escrowStatus, txHash }),
+      });
+      if (!res.ok) {
+        toast.error("Failed to update escrow status");
         return;
       }
+      toast.success(
+        escrowStatus === "DELIVERED"
+          ? "Delivery confirmed · Payment released from escrow"
+          : `Escrow status updated to ${escrowStatus}`
+      );
+      await loadOrder();
+      refetchOnChain();
+    } finally {
+      setUpdating(false);
     }
-
-    const res = await fetch(`/api/orders/${order.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ escrowStatus, txHash }),
-    });
-    if (!res.ok) {
-      toast.error("Failed to update escrow status");
-      return;
-    }
-    toast.success(
-      escrowStatus === "DELIVERED"
-        ? "Delivery confirmed · Payment released from escrow"
-        : `Escrow status updated to ${escrowStatus}`
-    );
-    loadOrder();
   };
 
   if (loading) {
@@ -143,6 +164,14 @@ export default function OrderEscrowPage() {
               {order.amountPol.toFixed(3)} POL (₹{order.inrPrice.toLocaleString("en-IN")})
             </p>
           </div>
+          {order.paymentMode === "onchain" && onChainEscrow && (
+            <div>
+              <p className="text-xs text-neutral-400 uppercase font-semibold">On-Chain Contract State</p>
+              <p className="font-mono text-xs text-emerald-700 font-bold mt-0.5">
+                {ESCROW_STATUS_LABELS[Number(onChainEscrow[4])] || "UNKNOWN"}
+              </p>
+            </div>
+          )}
           <div>
             <p className="text-xs text-neutral-400 uppercase font-semibold">
               {order.paymentMode === "onchain" ? "Polygon Amoy Transaction" : "Simulated Reference Hash"}
@@ -174,21 +203,21 @@ export default function OrderEscrowPage() {
       {/* Buyer Escrow Controls */}
       <div className="flex flex-wrap gap-3 mt-6">
         <button
-          disabled={order.escrowStatus !== "SHIPPED" && order.escrowStatus !== "FUNDED"}
+          disabled={updating || (order.escrowStatus !== "SHIPPED" && order.escrowStatus !== "FUNDED")}
           onClick={() => updateStatus("DELIVERED")}
           className="btn btn-primary bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <ShieldCheck size={16} /> Confirm Delivery & Release Funds
         </button>
         <button
-          disabled={order.escrowStatus === "DELIVERED" || order.escrowStatus === "REFUNDED"}
+          disabled={updating || order.escrowStatus === "DELIVERED" || order.escrowStatus === "REFUNDED"}
           onClick={() => updateStatus("DISPUTED")}
           className="btn btn-secondary disabled:opacity-50 disabled:cursor-not-allowed"
         >
           Raise Dispute
         </button>
         <button
-          disabled={order.escrowStatus !== "FUNDED" && order.escrowStatus !== "DISPUTED"}
+          disabled={updating || (order.escrowStatus !== "FUNDED" && order.escrowStatus !== "DISPUTED")}
           onClick={() => updateStatus("REFUNDED")}
           className="btn btn-secondary text-red-600 disabled:opacity-50 disabled:cursor-not-allowed"
         >

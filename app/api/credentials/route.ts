@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { ensureSeeded, getAllCredentials, getDb, getOrCreateIssuerKey } from "@/lib/db";
+import { ensureSeeded, getAllCredentials, getCredentialByIdSync, getDb, getOrCreateIssuerKey } from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
 import { signW3CJwtVc, toDidPkh } from "@/lib/vc";
 
@@ -34,6 +34,7 @@ export async function POST(req: NextRequest) {
       claims?: string[];
       expiresInDays?: number;
       isDemo?: boolean;
+      onChainTxHash?: string;
     };
 
     const claims = (body.claims || []).map((c) => c.trim()).filter(Boolean);
@@ -112,8 +113,8 @@ export async function POST(req: NextRequest) {
     const issueCredTx = db.transaction(() => {
       db.prepare(
         `INSERT INTO credentials
-         (id, credential_type, name, issuer_did, issuer_name, holder_did, subject_id, claims_json, issued_at, expires_at, jwt, vc_json, is_demo)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (id, credential_type, name, issuer_did, issuer_name, holder_did, subject_id, claims_json, issued_at, expires_at, jwt, vc_json, is_demo, on_chain_tx_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         id,
         credentialType,
@@ -127,7 +128,8 @@ export async function POST(req: NextRequest) {
         signed.expiresAt,
         signed.jwt,
         JSON.stringify(signed.vcJson),
-        body.isDemo === false ? 0 : 1
+        body.isDemo === false ? 0 : 1,
+        body.onChainTxHash?.trim() || null
       );
 
       db.prepare(
@@ -144,10 +146,65 @@ export async function POST(req: NextRequest) {
 
     issueCredTx();
 
-    return NextResponse.json({ id, jwt: signed.jwt, vcJson: signed.vcJson }, { status: 201 });
+    return NextResponse.json(
+      {
+        id,
+        holderDid,
+        expiresAt: signed.expiresAt,
+        jwt: signed.jwt,
+        vcJson: signed.vcJson,
+      },
+      { status: 201 }
+    );
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to issue credential" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  try {
+    await ensureSeeded();
+    const session = getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
+    const body = (await req.json()) as { credentialId?: string; onChainTxHash?: string };
+    if (!body.credentialId?.trim() || !body.onChainTxHash?.trim()) {
+      return NextResponse.json(
+        { error: "credentialId and onChainTxHash are required" },
+        { status: 400 }
+      );
+    }
+
+    const db = getDb();
+    const existing = getCredentialByIdSync(db, body.credentialId.trim());
+    if (!existing) {
+      return NextResponse.json({ error: "Credential not found" }, { status: 404 });
+    }
+
+    const txHash = body.onChainTxHash.trim();
+    const now = new Date().toISOString();
+    db.prepare("UPDATE credentials SET on_chain_tx_hash = ?, is_demo = 0 WHERE id = ?").run(
+      txHash,
+      existing.id
+    );
+    db.prepare(
+      "INSERT INTO admin_activity (id, actor_wallet, action, target_id, details, created_at) VALUES (?, ?, 'CREDENTIAL_ANCHORED', ?, ?, ?)"
+    ).run(
+      `act-${crypto.randomUUID().slice(0, 8)}`,
+      session.walletAddress,
+      existing.id,
+      `Anchored ${existing.id} on Polygon Amoy (${txHash})`,
+      now
+    );
+
+    return NextResponse.json({ ok: true, id: existing.id, onChainTxHash: txHash });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to update credential" },
       { status: 500 }
     );
   }

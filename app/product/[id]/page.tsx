@@ -4,9 +4,10 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import Image from "next/image";
-import { useAccount, useChainId, useSendTransaction, useSwitchChain, useWriteContract } from "wagmi";
-import { keccak256, parseEther, toBytes } from "viem";
+import { useAccount, useChainId, usePublicClient, useSwitchChain, useWriteContract } from "wagmi";
+import { parseEther } from "viem";
 import { AMOY_CHAIN_ID, ESCROW_ABI } from "@/lib/wagmi";
+import { getEscrowAddress, isValidEvmAddress, toBytes32Key } from "@/lib/contracts";
 import { ClaimVerificationState, ProductRecord } from "@/lib/types";
 import TrustBadge from "@/components/TrustBadge";
 import ConfirmationModal from "@/components/ConfirmationModal";
@@ -43,14 +44,35 @@ export default function ProductDetailsPage() {
   const router = useRouter();
   const { address, isConnected } = useAccount();
   const chainId = useChainId();
+  const publicClient = usePublicClient({ chainId: AMOY_CHAIN_ID });
   const { switchChainAsync } = useSwitchChain();
-  const { sendTransactionAsync } = useSendTransaction();
   const { writeContractAsync } = useWriteContract();
+  const escrowAddress = getEscrowAddress();
+  const onChainReady = Boolean(isConnected && address && escrowAddress);
 
   const [product, setProduct] = useState<ProductRecord | null>(null);
   const [sessionUser, setSessionUser] = useState<{ id: string; role: string; walletAddress: string } | null>(null);
   const [loading, setLoading] = useState(true);
-  const [verifyResults, setVerifyResults] = useState<Record<string, { valid: boolean; signatureValid: boolean; expired: boolean; revoked: boolean; verifiedAt: string }>>({});
+  const [verifyResults, setVerifyResults] = useState<
+    Record<
+      string,
+      {
+        valid: boolean;
+        signatureValid: boolean;
+        expired: boolean;
+        revoked: boolean;
+        verifiedAt: string;
+        onChain?: {
+          configured: boolean;
+          recorded: boolean;
+          valid: boolean;
+          revoked: boolean;
+          expired: boolean;
+          txHash: string | null;
+        } | null;
+      }
+    >
+  >({});
   const [liveAi, setLiveAi] = useState<{ engine: string; overallRisk: string; summary: string } | null>(null);
   const [aiChecking, setAiChecking] = useState(false);
   const [showJsonId, setShowJsonId] = useState<string | null>(null);
@@ -125,29 +147,39 @@ export default function ProductDetailsPage() {
     try {
       let paymentMode: "onchain" | "simulated" = "simulated";
       let txHash: string | undefined;
-      const escrowAddress = process.env.NEXT_PUBLIC_ESCROW_ADDRESS as `0x${string}` | undefined;
+      let onChainOrderId: string | undefined;
 
       if (isConnected && address) {
-        if (chainId !== AMOY_CHAIN_ID) {
-          await switchChainAsync({ chainId: AMOY_CHAIN_ID });
-        }
-        if (/^0x[a-fA-F0-9]{40}$/.test(product.sellerWallet)) {
+        if (!escrowAddress) {
+          toast.info("Escrow contract address not configured in .env.local; proceeding in simulated escrow mode.");
+        } else if (!isValidEvmAddress(product.sellerWallet)) {
+          toast.error("Seller wallet is not a valid EVM address for on-chain escrow.");
+          setPaying(false);
+          return;
+        } else if (product.sellerWallet.toLowerCase() === address.toLowerCase()) {
+          toast.error("Buyer and seller wallets cannot be the same for on-chain escrow.");
+          setPaying(false);
+          return;
+        } else {
+          if (chainId !== AMOY_CHAIN_ID) {
+            await switchChainAsync({ chainId: AMOY_CHAIN_ID });
+          }
           try {
-            if (escrowAddress && /^0x[a-fA-F0-9]{40}$/.test(escrowAddress)) {
-              const orderKey = keccak256(toBytes(`${product.id}-${Date.now()}`));
-              txHash = await writeContractAsync({
-                address: escrowAddress,
-                abi: ESCROW_ABI,
-                functionName: "createEscrow",
-                args: [orderKey, product.sellerWallet as `0x${string}`],
-                value: parseEther(product.pricePol.toFixed(4)),
-              });
-            } else {
-              txHash = await sendTransactionAsync({
-                to: product.sellerWallet as `0x${string}`,
-                value: parseEther(product.pricePol.toFixed(4)),
-              });
+            const orderKey = toBytes32Key(`${product.id}-${Date.now()}-${Math.random()}`);
+            txHash = await writeContractAsync({
+              address: escrowAddress,
+              abi: ESCROW_ABI,
+              functionName: "createEscrow",
+              args: [orderKey, product.sellerWallet],
+              value: parseEther(product.pricePol.toFixed(6)),
+            });
+            if (publicClient) {
+              const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash as `0x${string}` });
+              if (receipt.status !== "success") {
+                throw new Error("On-chain escrow transaction reverted");
+              }
             }
+            onChainOrderId = orderKey;
             paymentMode = "onchain";
           } catch (txErr) {
             const msg = txErr instanceof Error ? txErr.message : "Wallet transaction rejected";
@@ -165,6 +197,7 @@ export default function ProductDetailsPage() {
           productId: product.id,
           paymentMode,
           txHash,
+          onChainOrderId,
           buyerWallet: address,
         }),
       });
@@ -307,14 +340,16 @@ export default function ProductDetailsPage() {
               ? "Escrow Disabled (Revoked Credential)"
               : !sessionUser
               ? "Login Required to Purchase"
-              : isConnected
+              : onChainReady
               ? "Purchase with Polygon Amoy Escrow"
               : "Purchase with Simulated Escrow (Demo)"}
           </button>
 
           <p className="text-xs text-neutral-400 mt-2.5 text-center">
-            {isConnected
-              ? "Connected wallet will prompt for explicit transaction confirmation (0.05 POL max cap)."
+            {onChainReady
+              ? "Connected wallet will prompt for explicit TrustCartEscrow confirmation (0.05 POL max cap)."
+              : isConnected
+              ? "Escrow contract not configured in .env.local — proceeding in simulated escrow mode."
               : "Connect MetaMask for Amoy testnet tx, or proceed in clearly labelled simulated escrow mode."}
           </p>
 
@@ -428,6 +463,20 @@ export default function ProductDetailsPage() {
                           Revocation: <b className={v.revoked ? "text-red-600" : "text-emerald-700"}>{v.revoked ? "✗ Revoked" : "✓ Active"}</b> ·
                           Expiration: <b className={v.expired ? "text-amber-700" : "text-emerald-700"}>{v.expired ? "Expired" : "Valid"}</b>
                         </p>
+                        {v.onChain?.configured && (
+                          <p>
+                            Amoy Registry:{" "}
+                            <b className={v.onChain.recorded ? (v.onChain.valid ? "text-emerald-700" : "text-red-600") : "text-neutral-600"}>
+                              {!v.onChain.recorded
+                                ? "Not anchored on-chain (ES256 off-chain)"
+                                : v.onChain.revoked
+                                ? "✗ Revoked On-Chain"
+                                : v.onChain.expired
+                                ? "Expired On-Chain"
+                                : "✓ Valid On-Chain"}
+                            </b>
+                          </p>
+                        )}
                       </div>
                     )}
 
@@ -464,6 +513,7 @@ export default function ProductDetailsPage() {
         seller={product.sellerWallet}
         amount={product.pricePol}
         loading={paying}
+        isOnChain={onChainReady}
       />
     </div>
   );
