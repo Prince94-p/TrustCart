@@ -142,7 +142,7 @@ npm run dev
 
 5. Open in your browser
 
-http://localhost:3000
+https://trustcart-asjp.onrender.com/
 
 ⸻
 
