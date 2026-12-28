@@ -10,6 +10,7 @@ import { getEscrowAddress, toBytes32Key, toChecksumAddress } from "@/lib/contrac
 import { ClaimVerificationState, ProductRecord } from "@/lib/types";
 import TrustBadge from "@/components/TrustBadge";
 import ConfirmationModal from "@/components/ConfirmationModal";
+import ProductCard from "@/components/ProductCard";
 import SafeImage from "@/components/SafeImage";
 import { fetchJsonWithWakeup } from "@/lib/backendHealth";
 import { toast } from "sonner";
@@ -19,6 +20,7 @@ import {
   CheckCircle2,
   Copy,
   ShieldCheck,
+  ShoppingCart,
   Sparkles,
   Star,
   Trash2,
@@ -79,6 +81,14 @@ export default function ProductDetailsPage() {
   const [showJsonId, setShowJsonId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [activeImage, setActiveImage] = useState(0);
+  const [reviews, setReviews] = useState<
+    { id: string; author_name: string; rating: number; comment: string; is_demo: number; created_at: string }[]
+  >([]);
+  const [relatedProducts, setRelatedProducts] = useState<ProductRecord[]>([]);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState("");
+  const [submittingReview, setSubmittingReview] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -90,10 +100,23 @@ export default function ProductDetailsPage() {
         "/api/auth/session",
         { signal: controller.signal }
       ).catch(() => null),
+      fetchJsonWithWakeup<{ reviews?: typeof reviews }>(`/api/reviews?productId=${encodeURIComponent(id)}`, {
+        signal: controller.signal,
+      }).catch(() => null),
+      fetchJsonWithWakeup<{ products?: ProductRecord[] }>("/api/products", {
+        signal: controller.signal,
+      }).catch(() => null),
     ])
-      .then(([pData, sData]) => {
-        setProduct(pData?.product || null);
+      .then(([pData, sData, rData, allData]) => {
+        const loaded = pData?.product || null;
+        setProduct(loaded);
         setSessionUser(sData?.user || null);
+        setReviews(rData?.reviews || []);
+        if (loaded && allData?.products) {
+          const others = allData.products.filter((p) => p.id !== loaded.id);
+          const sameCat = others.filter((p) => p.category === loaded.category);
+          setRelatedProducts((sameCat.length >= 2 ? sameCat : others).slice(0, 4));
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -102,6 +125,32 @@ export default function ProductDetailsPage() {
       });
     return () => controller.abort();
   }, [id]);
+
+  const submitReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!product || !reviewComment.trim()) return;
+    setSubmittingReview(true);
+    try {
+      const res = await fetch("/api/reviews", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productId: product.id,
+          rating: reviewRating,
+          comment: reviewComment.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to post review");
+      setReviews((prev) => [data.review, ...prev]);
+      setReviewComment("");
+      toast.success("Review submitted!");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not submit review");
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
 
   const verifySignature = async (credentialId: string) => {
     try {
@@ -274,8 +323,31 @@ export default function ProductDetailsPage() {
       </Link>
 
       <div className="grid lg:grid-cols-2 gap-10 items-start">
-        <div className="relative aspect-square rounded-3xl overflow-hidden bg-neutral-100 border border-neutral-200">
-          <SafeImage src={product.imageUrl} alt={product.title} fill className="object-cover" />
+        <div className="space-y-3">
+          <div className="relative aspect-square rounded-3xl overflow-hidden bg-neutral-100 border border-neutral-200">
+            <SafeImage
+              src={product.images?.[activeImage] || product.imageUrl}
+              alt={product.title}
+              fill
+              className="object-cover"
+            />
+          </div>
+          {product.images && product.images.length > 1 && (
+            <div className="flex gap-2.5 overflow-x-auto pb-1">
+              {product.images.map((img, i) => (
+                <button
+                  key={`${img}-${i}`}
+                  type="button"
+                  onClick={() => setActiveImage(i)}
+                  className={`relative h-16 w-16 shrink-0 rounded-xl overflow-hidden border-2 transition ${
+                    activeImage === i ? "border-blue-600" : "border-neutral-200 opacity-75 hover:opacity-100"
+                  }`}
+                >
+                  <SafeImage src={img} alt={`${product.title} ${i + 1}`} fill className="object-cover" />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div>
@@ -309,7 +381,12 @@ export default function ProductDetailsPage() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Seller</p>
-                <p className="font-bold text-base text-neutral-900 mt-1">{product.sellerName}</p>
+                <Link
+                  href={`/store/${product.sellerId}`}
+                  className="font-bold text-base text-neutral-900 hover:text-blue-600 transition mt-1 inline-block"
+                >
+                  {product.sellerName} →
+                </Link>
                 <p className="text-xs text-neutral-500 mt-0.5">{product.sellerLocation}</p>
                 <p className="font-mono text-[11px] text-neutral-400 mt-1 break-all">{product.sellerDid}</p>
               </div>
@@ -337,26 +414,54 @@ export default function ProductDetailsPage() {
             </div>
           )}
 
-          <button
-            disabled={isRevoked}
-            onClick={() => {
-              if (!sessionUser) {
-                toast.error("Please log in first to purchase products");
-                router.push("/login");
-                return;
-              }
-              setModalOpen(true);
-            }}
-            className="btn btn-primary bg-blue-600 hover:bg-blue-700 w-full mt-6 py-3.5 text-base disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {isRevoked
-              ? "Escrow Disabled (Revoked Credential)"
-              : !sessionUser
-              ? "Login Required to Purchase"
-              : onChainReady
-              ? "Purchase with Polygon Amoy Escrow"
-              : "Purchase with Simulated Escrow (Demo)"}
-          </button>
+          <div className="mt-6 grid sm:grid-cols-2 gap-3">
+            <button
+              disabled={isRevoked}
+              onClick={() => {
+                if (!sessionUser) {
+                  toast.error("Please log in first to purchase products");
+                  router.push("/login");
+                  return;
+                }
+                setModalOpen(true);
+              }}
+              className="btn btn-primary bg-blue-600 hover:bg-blue-700 w-full py-3.5 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isRevoked
+                ? "Escrow Disabled (Revoked)"
+                : !sessionUser
+                ? "Login to Purchase"
+                : onChainReady
+                ? "Buy with Amoy Escrow"
+                : "Buy with Demo Escrow"}
+            </button>
+
+            <button
+              type="button"
+              disabled={isRevoked}
+              onClick={async () => {
+                if (!sessionUser) {
+                  toast.info("Please sign in to add items to your cart");
+                  router.push("/login");
+                  return;
+                }
+                const res = await fetch("/api/cart", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ productId: product.id, quantity: 1 }),
+                });
+                const d = await res.json();
+                if (!res.ok) {
+                  toast.error(d.error || "Could not add to cart");
+                  return;
+                }
+                toast.success("Added to cart");
+              }}
+              className="btn btn-secondary w-full py-3.5 text-sm disabled:opacity-50"
+            >
+              <ShoppingCart size={16} /> Add to Cart
+            </button>
+          </div>
 
           <p className="text-xs text-neutral-400 mt-2.5 text-center">
             {onChainReady
@@ -517,6 +622,104 @@ export default function ProductDetailsPage() {
           )}
         </section>
       </div>
+
+      {/* Reviews Section */}
+      <section className="mt-14 space-y-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-semibold tracking-widest uppercase text-blue-600">Reviews</p>
+            <h2 className="text-2xl font-extrabold text-neutral-900 mt-1">
+              Buyer Feedback ({reviews.length})
+            </h2>
+          </div>
+        </div>
+
+        <div className="grid lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-5 card p-6">
+            <h3 className="font-bold text-neutral-900">Write a Review</h3>
+            {sessionUser ? (
+              <form onSubmit={submitReview} className="mt-4 space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">Rating</label>
+                  <select
+                    className="field"
+                    value={reviewRating}
+                    onChange={(e) => setReviewRating(Number(e.target.value))}
+                  >
+                    {[5, 4, 3, 2, 1].map((r) => (
+                      <option key={r} value={r}>
+                        {r} Star{r > 1 ? "s" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">Comment</label>
+                  <textarea
+                    rows={3}
+                    required
+                    className="field"
+                    value={reviewComment}
+                    onChange={(e) => setReviewComment(e.target.value)}
+                    placeholder="Share your experience with this product and its verification..."
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={submittingReview}
+                  className="btn btn-primary bg-blue-600 hover:bg-blue-700 w-full disabled:opacity-60"
+                >
+                  {submittingReview ? "Submitting..." : "Submit Review"}
+                </button>
+              </form>
+            ) : (
+              <p className="text-sm text-neutral-500 mt-2">
+                Please{" "}
+                <Link href="/login" className="text-blue-600 font-semibold underline">
+                  sign in
+                </Link>{" "}
+                to leave a review.
+              </p>
+            )}
+          </div>
+
+          <div className="lg:col-span-7 space-y-3">
+            {reviews.length > 0 ? (
+              reviews.map((rev) => (
+                <div key={rev.id} className="card p-5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-sm text-neutral-900">{rev.author_name}</span>
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600">
+                      <Star size={12} className="fill-amber-400 text-amber-400" /> {rev.rating}/5
+                    </span>
+                  </div>
+                  <p className="text-sm text-neutral-600">{rev.comment}</p>
+                  <p className="text-[11px] text-neutral-400">
+                    {new Date(rev.created_at).toLocaleDateString()}
+                    {rev.is_demo ? " · Demo Review" : ""}
+                  </p>
+                </div>
+              ))
+            ) : (
+              <div className="card p-8 text-center text-sm text-neutral-500">
+                No buyer reviews yet. Be the first to review this listing.
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Related Products */}
+      {relatedProducts.length > 0 && (
+        <section className="mt-14 space-y-5">
+          <h2 className="text-2xl font-extrabold text-neutral-900">Related Products</h2>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {relatedProducts.map((rp) => (
+              <ProductCard key={rp.id} product={rp} />
+            ))}
+          </div>
+        </section>
+      )}
 
       <ConfirmationModal
         open={modalOpen}

@@ -1,26 +1,50 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { PRODUCT_CATEGORIES, ProductRecord } from "@/lib/types";
 import ProductCard from "@/components/ProductCard";
 import { fetchJsonWithWakeup } from "@/lib/backendHealth";
-import { Search, ShieldCheck } from "lucide-react";
+import { toast } from "sonner";
+import { ChevronLeft, ChevronRight, Search, ShieldCheck } from "lucide-react";
 
-export default function MarketplacePage() {
+const PAGE_SIZE = 8;
+
+function MarketplaceContent() {
+  const searchParams = useSearchParams();
+  const initialCategory = searchParams.get("category") || "All";
+
   const [products, setProducts] = useState<ProductRecord[]>([]);
+  const [wishlistIds, setWishlistIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
+
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("All");
+  const [category, setCategory] = useState(initialCategory);
   const [sellerFilter, setSellerFilter] = useState("All");
   const [priceFilter, setPriceFilter] = useState<"all" | "under500" | "500to1500" | "over1500">("all");
+  const [trustFilter, setTrustFilter] = useState<"all" | "verified" | "partial" | "unverified" | "revoked">("all");
   const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [sortBy, setSortBy] = useState<"latest" | "price-asc" | "price-desc" | "popular">("latest");
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    setCategory(searchParams.get("category") || "All");
+  }, [searchParams]);
 
   useEffect(() => {
     const controller = new AbortController();
-    fetchJsonWithWakeup<{ products?: ProductRecord[] }>("/api/products", {
-      signal: controller.signal,
-    })
-      .then((d) => setProducts(d.products || []))
+    Promise.all([
+      fetchJsonWithWakeup<{ products?: ProductRecord[] }>("/api/products", {
+        signal: controller.signal,
+      }),
+      fetchJsonWithWakeup<{ productIds?: string[] }>("/api/wishlist", {
+        signal: controller.signal,
+      }).catch(() => ({ productIds: [] })),
+    ])
+      .then(([pData, wData]) => {
+        setProducts(pData.products || []);
+        setWishlistIds(new Set(wData.productIds || []));
+      })
       .catch(() => {})
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -29,6 +53,34 @@ export default function MarketplacePage() {
       });
     return () => controller.abort();
   }, []);
+
+  const toggleWishlist = async (productId: string) => {
+    try {
+      const res = await fetch("/api/wishlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ productId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.info(data.error || "Sign in to save items to your wishlist");
+        return;
+      }
+      setWishlistIds((prev) => {
+        const next = new Set(prev);
+        if (data.wishlisted) {
+          next.add(productId);
+          toast.success("Added to wishlist");
+        } else {
+          next.delete(productId);
+          toast.info("Removed from wishlist");
+        }
+        return next;
+      });
+    } catch {
+      toast.error("Could not update wishlist");
+    }
+  };
 
   const sellers = useMemo(
     () => ["All", ...Array.from(new Set(products.map((p) => p.sellerName)))],
@@ -45,8 +97,9 @@ export default function MarketplacePage() {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return products.filter((p) => {
+    const list = products.filter((p) => {
       if (verifiedOnly && p.trustStatus !== "verified") return false;
+      if (trustFilter !== "all" && p.trustStatus !== trustFilter) return false;
       if (category !== "All" && p.category !== category) return false;
       if (sellerFilter !== "All" && p.sellerName !== sellerFilter) return false;
       if (priceFilter === "under500" && p.inrPrice >= 500) return false;
@@ -61,7 +114,21 @@ export default function MarketplacePage() {
         p.claims.some((c) => c.claimText.toLowerCase().includes(q))
       );
     });
-  }, [products, query, category, sellerFilter, priceFilter, verifiedOnly]);
+
+    return [...list].sort((a, b) => {
+      if (sortBy === "price-asc") return a.inrPrice - b.inrPrice;
+      if (sortBy === "price-desc") return b.inrPrice - a.inrPrice;
+      if (sortBy === "popular") return b.rating * (b.reviewCount + 1) - a.rating * (a.reviewCount + 1);
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
+  }, [products, query, category, sellerFilter, priceFilter, trustFilter, verifiedOnly, sortBy]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [query, category, sellerFilter, priceFilter, trustFilter, verifiedOnly, sortBy]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   return (
     <div className="max-w-7xl mx-auto py-4">
@@ -73,7 +140,7 @@ export default function MarketplacePage() {
           Every product, with its evidence.
         </h1>
         <p className="text-sm text-neutral-500">
-          {filtered.length} of {products.length} synthetic demo listings
+          {filtered.length} of {products.length} listings
         </p>
       </div>
 
@@ -118,6 +185,31 @@ export default function MarketplacePage() {
           <option value="over1500">Over ₹1,500</option>
         </select>
 
+        <select
+          aria-label="Filter by trust status"
+          value={trustFilter}
+          onChange={(e) => setTrustFilter(e.target.value as typeof trustFilter)}
+          className="rounded-full border border-neutral-200 bg-white px-4 py-2.5 text-sm font-medium text-neutral-700 outline-none focus:border-blue-600"
+        >
+          <option value="all">All Trust States</option>
+          <option value="verified">Verified</option>
+          <option value="partial">Partially Verified</option>
+          <option value="unverified">Unverified</option>
+          <option value="revoked">Revoked</option>
+        </select>
+
+        <select
+          aria-label="Sort products"
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+          className="rounded-full border border-neutral-200 bg-white px-4 py-2.5 text-sm font-medium text-neutral-700 outline-none focus:border-blue-600"
+        >
+          <option value="latest">Sort: Latest</option>
+          <option value="popular">Sort: Popularity</option>
+          <option value="price-asc">Price: Low to High</option>
+          <option value="price-desc">Price: High to Low</option>
+        </select>
+
         <button
           onClick={() => setVerifiedOnly(!verifiedOnly)}
           className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-medium border transition ${
@@ -158,17 +250,78 @@ export default function MarketplacePage() {
             <div key={n} className="card h-72 animate-pulse bg-neutral-100" />
           ))}
         </div>
-      ) : filtered.length ? (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5 mt-6">
-          {filtered.map((p) => (
-            <ProductCard key={p.id} product={p} />
-          ))}
-        </div>
+      ) : paginated.length ? (
+        <>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5 mt-6">
+            {paginated.map((p) => (
+              <ProductCard
+                key={p.id}
+                product={p}
+                wishlisted={wishlistIds.has(p.id)}
+                onToggleWishlist={toggleWishlist}
+              />
+            ))}
+          </div>
+
+          {totalPages > 1 && (
+            <div className="mt-8 flex items-center justify-center gap-3">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="btn btn-secondary !py-2 !px-4 text-xs disabled:opacity-40"
+              >
+                <ChevronLeft size={14} /> Previous
+              </button>
+              <span className="text-xs font-semibold text-neutral-600">
+                Page {page} of {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="btn btn-secondary !py-2 !px-4 text-xs disabled:opacity-40"
+              >
+                Next <ChevronRight size={14} />
+              </button>
+            </div>
+          )}
+        </>
       ) : (
-        <div className="card p-12 text-center text-neutral-500 mt-6">
-          No matching products found. Try clearing your search or filters.
+        <div className="card p-12 text-center text-neutral-500 mt-6 space-y-3">
+          <p>No matching products found. Try clearing your search or filters.</p>
+          <button
+            type="button"
+            onClick={() => {
+              setQuery("");
+              setCategory("All");
+              setSellerFilter("All");
+              setPriceFilter("all");
+              setTrustFilter("all");
+              setVerifiedOnly(false);
+            }}
+            className="btn btn-secondary text-xs"
+          >
+            Reset Filters
+          </button>
         </div>
       )}
     </div>
+  );
+}
+
+export default function MarketplacePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="max-w-7xl mx-auto py-8 grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {[1, 2, 3, 4].map((n) => (
+            <div key={n} className="card h-72 animate-pulse bg-neutral-100" />
+          ))}
+        </div>
+      }
+    >
+      <MarketplaceContent />
+    </Suspense>
   );
 }
