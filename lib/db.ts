@@ -203,40 +203,147 @@ function initSchema(db: Database.Database) {
       created_at INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS cart_items (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity > 0),
+      created_at TEXT NOT NULL,
+      UNIQUE(user_id, product_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS wishlists (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      UNIQUE(user_id, product_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS reviews (
+      id TEXT PRIMARY KEY,
+      product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      author_name TEXT NOT NULL,
+      rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
+      comment TEXT NOT NULL,
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      link TEXT,
+      is_read INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS addresses (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      label TEXT NOT NULL DEFAULT 'Default',
+      full_name TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      line1 TEXT NOT NULL,
+      city TEXT NOT NULL,
+      state TEXT NOT NULL,
+      pincode TEXT NOT NULL,
+      country TEXT NOT NULL DEFAULT 'India',
+      is_default INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS disputes (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      buyer_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      reason TEXT NOT NULL,
+      description TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('OPEN','UNDER_REVIEW','RESOLVED','REJECTED')) DEFAULT 'OPEN',
+      resolution_note TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS dispute_evidence (
+      id TEXT PRIMARY KEY,
+      dispute_id TEXT NOT NULL REFERENCES disputes(id) ON DELETE CASCADE,
+      file_name TEXT NOT NULL,
+      evidence_url TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT UNIQUE NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS email_verification_tokens (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT UNIQUE NOT NULL,
+      expires_at TEXT NOT NULL,
+      verified_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
     CREATE INDEX IF NOT EXISTS idx_products_seller ON products(seller_id);
     CREATE INDEX IF NOT EXISTS idx_claims_product ON product_claims(product_id);
     CREATE INDEX IF NOT EXISTS idx_orders_buyer ON orders(buyer_wallet);
     CREATE INDEX IF NOT EXISTS idx_orders_seller ON orders(seller_wallet);
+    CREATE INDEX IF NOT EXISTS idx_cart_user ON cart_items(user_id);
+    CREATE INDEX IF NOT EXISTS idx_wishlist_user ON wishlists(user_id);
+    CREATE INDEX IF NOT EXISTS idx_reviews_product ON reviews(product_id);
+    CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id);
+    CREATE INDEX IF NOT EXISTS idx_disputes_order ON disputes(order_id);
   `);
 
-  // Safe migrations if DB already existed before email/password/profile/ephemeral columns
-  const userCols = db.prepare("PRAGMA table_info(users)").all() as { name: string }[];
-  if (!userCols.some((c) => c.name === "email")) {
-    db.exec("ALTER TABLE users ADD COLUMN email TEXT");
-  }
-  if (!userCols.some((c) => c.name === "password_hash")) {
-    db.exec("ALTER TABLE users ADD COLUMN password_hash TEXT");
-  }
-  if (!userCols.some((c) => c.name === "phone")) {
-    db.exec("ALTER TABLE users ADD COLUMN phone TEXT");
-  }
-  if (!userCols.some((c) => c.name === "bio")) {
-    db.exec("ALTER TABLE users ADD COLUMN bio TEXT");
-  }
+  const ensureColumn = (table: string, column: string, definition: string) => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (!cols.some((c) => c.name === column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
+  };
 
-  const prodCols = db.prepare("PRAGMA table_info(products)").all() as { name: string }[];
-  if (!prodCols.some((c) => c.name === "ephemeral_user_id")) {
-    db.exec("ALTER TABLE products ADD COLUMN ephemeral_user_id TEXT");
-  }
+  // Safe migrations for users, seller_profiles, products, orders
+  ensureColumn("users", "email", "TEXT");
+  ensureColumn("users", "password_hash", "TEXT");
+  ensureColumn("users", "phone", "TEXT");
+  ensureColumn("users", "bio", "TEXT");
+  ensureColumn("users", "country", "TEXT");
+  ensureColumn("users", "state", "TEXT");
+  ensureColumn("users", "city", "TEXT");
+  ensureColumn("users", "pincode", "TEXT");
+  ensureColumn("users", "address", "TEXT");
+  ensureColumn("users", "email_verified", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn("users", "suspended", "INTEGER NOT NULL DEFAULT 0");
 
-  const orderCols = db.prepare("PRAGMA table_info(orders)").all() as { name: string }[];
-  if (!orderCols.some((c) => c.name === "ephemeral_user_id")) {
-    db.exec("ALTER TABLE orders ADD COLUMN ephemeral_user_id TEXT");
-  }
-  if (!orderCols.some((c) => c.name === "on_chain_order_id")) {
-    db.exec("ALTER TABLE orders ADD COLUMN on_chain_order_id TEXT");
-  }
+  ensureColumn("seller_profiles", "owner_name", "TEXT");
+  ensureColumn("seller_profiles", "business_category", "TEXT");
+  ensureColumn("seller_profiles", "business_address", "TEXT");
+  ensureColumn("seller_profiles", "country", "TEXT");
+  ensureColumn("seller_profiles", "state", "TEXT");
+  ensureColumn("seller_profiles", "city", "TEXT");
+  ensureColumn("seller_profiles", "pincode", "TEXT");
+  ensureColumn("seller_profiles", "gstin", "TEXT");
+  ensureColumn("seller_profiles", "registration_doc", "TEXT");
+  ensureColumn("seller_profiles", "logo_url", "TEXT");
+
+  ensureColumn("products", "ephemeral_user_id", "TEXT");
+  ensureColumn("orders", "ephemeral_user_id", "TEXT");
+  ensureColumn("orders", "on_chain_order_id", "TEXT");
+  ensureColumn("orders", "tracking_id", "TEXT");
+  ensureColumn("orders", "shipping_carrier", "TEXT");
+  ensureColumn("orders", "shipping_address_json", "TEXT");
 }
 
 export async function getOrCreateIssuerKey(): Promise<IssuerKeyMaterial> {

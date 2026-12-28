@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
@@ -347,15 +348,12 @@ export default function LoginPage() {
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="block text-xs font-semibold text-slate-700">Password</label>
                     {mode === "login" && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          toast.info("Password reset is disabled in demo mode. Use Quick Judge Demo or Register.")
-                        }
-                        className="text-xs font-medium text-slate-500 hover:text-slate-800 transition"
+                      <Link
+                        href="/forgot-password"
+                        className="text-xs font-medium text-blue-600 hover:text-blue-700 transition"
                       >
                         Forgot password?
-                      </button>
+                      </Link>
                     )}
                   </div>
                   <div className="relative">
@@ -530,27 +528,77 @@ export default function LoginPage() {
             )}
           </div>
 
-          {/* Quick Judge Demo Mode */}
-          <div className="rounded-2xl bg-white border border-slate-200/80 shadow-[0_6px_24px_-10px_rgba(15,23,42,0.06)] p-5 flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <p className="font-bold text-sm text-slate-900">Quick Judge Demo</p>
-              <p className="text-xs text-slate-500 mt-0.5">One-click synthetic session without registration</p>
+          {/* Demo Logins (Buyer & Seller) */}
+          <div className="rounded-2xl bg-white border border-slate-200/80 shadow-[0_6px_24px_-10px_rgba(15,23,42,0.06)] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="font-bold text-sm text-slate-900">Demo Logins (Buyer &amp; Seller)</p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  One-click instant login or fill credentials into the Email &amp; Password form
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => handleDemoLogin("buyer")}
+                  className="rounded-xl bg-blue-600 hover:bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-sm transition disabled:opacity-60"
+                >
+                  Instant Demo Buyer
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => handleDemoLogin("seller")}
+                  className="rounded-xl bg-neutral-900 hover:bg-neutral-800 px-4 py-2 text-xs font-semibold text-white shadow-sm transition disabled:opacity-60"
+                >
+                  Instant Demo Seller
+                </button>
+              </div>
             </div>
-            <div className="flex gap-2.5">
-              <button
-                disabled={submitting}
-                onClick={() => handleDemoLogin("buyer")}
-                className="rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-800 shadow-sm transition disabled:opacity-60"
-              >
-                Demo Buyer
-              </button>
-              <button
-                disabled={submitting}
-                onClick={() => handleDemoLogin("seller")}
-                className="rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-800 shadow-sm transition disabled:opacity-60"
-              >
-                Demo Seller
-              </button>
+
+            <div className="grid sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 text-xs">
+              <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-bold text-slate-800">Demo Buyer</p>
+                  <p className="font-mono text-[11px] text-slate-500 truncate">buyer@trustcart.demo</p>
+                  <p className="font-mono text-[11px] text-slate-400">Pass: Buyer@1234</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthTab("email");
+                    setMode("login");
+                    setEmail("buyer@trustcart.demo");
+                    setPassword("Buyer@1234");
+                    toast.info("Filled Demo Buyer credentials");
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white hover:bg-slate-100 px-2.5 py-1.5 font-semibold text-slate-700 shrink-0"
+                >
+                  Fill
+                </button>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-bold text-slate-800">Demo Seller</p>
+                  <p className="font-mono text-[11px] text-slate-500 truncate">seller@trustcart.demo</p>
+                  <p className="font-mono text-[11px] text-slate-400">Pass: Seller@1234</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthTab("email");
+                    setMode("login");
+                    setEmail("seller@trustcart.demo");
+                    setPassword("Seller@1234");
+                    toast.info("Filled Demo Seller credentials");
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white hover:bg-slate-100 px-2.5 py-1.5 font-semibold text-slate-700 shrink-0"
+                >
+                  Fill
+                </button>
+              </div>
             </div>
           </div>
         </motion.div>
