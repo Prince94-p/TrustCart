@@ -574,6 +574,18 @@ export default function AdminDashboardPage() {
 
           {/* Right Wallet & Sync Status */}
           <div className="flex flex-wrap items-center gap-3">
+            <Link
+              href="/admin/disputes"
+              className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 transition"
+            >
+              Disputes Console
+            </Link>
+            <Link
+              href="/issuer/dashboard"
+              className="rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 transition"
+            >
+              Issuer Portal
+            </Link>
             <div className="hidden xl:flex flex-col items-end">
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${

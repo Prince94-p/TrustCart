@@ -38,6 +38,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const body = (await req.json()) as {
       escrowStatus?: "SHIPPED" | "DELIVERED" | "REFUNDED" | "DISPUTED";
       txHash?: string;
+      trackingId?: string;
+      shippingCarrier?: string;
     };
 
     if (!body.escrowStatus || !ALLOWED_ESCROW_STATUSES.has(body.escrowStatus)) {
@@ -91,12 +93,12 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const now = new Date().toISOString();
     const txHash = body.txHash?.trim() || `0x${crypto.randomBytes(32).toString("hex")}`;
 
-    db.prepare("UPDATE orders SET escrow_status = ?, tx_hash = ?, updated_at = ? WHERE id = ?").run(
-      body.escrowStatus,
-      txHash,
-      now,
-      existing.id
-    );
+    const trackingId = body.trackingId?.trim() || null;
+    const shippingCarrier = body.shippingCarrier?.trim() || null;
+
+    db.prepare(
+      "UPDATE orders SET escrow_status = ?, tx_hash = ?, tracking_id = COALESCE(?, tracking_id), shipping_carrier = COALESCE(?, shipping_carrier), updated_at = ? WHERE id = ?"
+    ).run(body.escrowStatus, txHash, trackingId, shippingCarrier, now, existing.id);
 
     db.prepare(
       `INSERT INTO escrow_transactions (id, order_id, action, actor_wallet, amount_pol, payment_mode, tx_hash, created_at)

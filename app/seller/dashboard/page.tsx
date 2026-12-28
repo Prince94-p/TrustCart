@@ -247,6 +247,32 @@ export default function SellerDashboardPage() {
         </div>
       </div>
 
+      {/* Seller Suite Navigation */}
+      <nav className="flex flex-wrap gap-2 pb-2 border-b border-neutral-200 text-xs font-semibold">
+        {[
+          { href: "/seller/dashboard", label: "Overview", active: true },
+          { href: "/seller/products", label: "My Products" },
+          { href: "/seller/products/new", label: "Add Product" },
+          { href: "/seller/orders", label: "Orders" },
+          { href: "/seller/shipments", label: "Shipments" },
+          { href: "/seller/credentials", label: "Credentials" },
+          { href: "/wallet", label: "Wallet" },
+          { href: "/profile", label: "Shop Profile" },
+        ].map((item) => (
+          <Link
+            key={item.href}
+            href={item.href}
+            className={`rounded-full px-3.5 py-1.5 border transition ${
+              item.active
+                ? "bg-neutral-900 text-white border-neutral-900"
+                : "bg-white text-neutral-600 border-neutral-200 hover:bg-neutral-50"
+            }`}
+          >
+            {item.label}
+          </Link>
+        ))}
+      </nav>
+
       {/* Metrics */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         {[
