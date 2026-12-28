@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { ProductRecord } from "@/lib/types";
+import { PRODUCT_CATEGORIES, ProductRecord } from "@/lib/types";
 import ProductCard from "@/components/ProductCard";
 import SafeImage from "@/components/SafeImage";
 import { fetchJsonWithWakeup } from "@/lib/backendHealth";
@@ -94,10 +94,13 @@ export default function HomePage() {
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-3 mt-7">
-            <Link href="/login" className="btn btn-primary bg-blue-600 hover:bg-blue-700 px-7 py-3 shadow-sm shadow-blue-600/20">
-              Login / Register to Enter <ArrowRight size={16} />
+            <Link href="/marketplace" className="btn btn-primary bg-blue-600 hover:bg-blue-700 px-7 py-3 shadow-sm shadow-blue-600/20">
+              Explore Marketplace <ArrowRight size={16} />
             </Link>
-            <a href="#how-it-works" className="btn btn-secondary px-6 py-3">
+            <Link href="/register/seller" className="btn btn-secondary px-6 py-3">
+              Become a Seller
+            </Link>
+            <a href="#how-it-works" className="btn btn-secondary px-5 py-3">
               How Verification Works
             </a>
           </div>
@@ -257,13 +260,25 @@ export default function HomePage() {
       <section className="max-w-6xl mx-auto">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
+            <p className="text-[11px] font-semibold tracking-widest uppercase text-blue-600">Browse by Category</p>
+            <div className="flex flex-wrap gap-2 mt-3 mb-8">
+              {PRODUCT_CATEGORIES.map((cat) => (
+                <Link
+                  key={cat}
+                  href={`/marketplace?category=${encodeURIComponent(cat)}`}
+                  className="rounded-full bg-white border border-neutral-200 px-4 py-1.5 text-xs font-semibold text-neutral-700 hover:border-blue-300 hover:text-blue-700 transition shadow-sm"
+                >
+                  {cat}
+                </Link>
+              ))}
+            </div>
             <p className="text-[11px] font-semibold tracking-widest uppercase text-blue-600">Featured Products</p>
             <h2 className="text-3xl font-extrabold tracking-tight text-neutral-900 mt-1">
               Inspect live verification states.
             </h2>
           </div>
-          <Link href="/login" className="btn btn-secondary">
-            Sign in to Explore <ArrowRight size={15} />
+          <Link href="/marketplace" className="btn btn-secondary">
+            Explore Marketplace <ArrowRight size={15} />
           </Link>
         </div>
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5 mt-6">

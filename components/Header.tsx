@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { LogOut, ShieldCheck } from "lucide-react";
+import { LogOut } from "lucide-react";
 import { toast } from "sonner";
 import WalletConnect from "./WalletConnect";
+import NotificationBell from "./NotificationBell";
+import TrustCartLogo from "./TrustCartLogo";
 import { SessionUser } from "@/lib/types";
 import { fetchJsonWithWakeup } from "@/lib/backendHealth";
 
@@ -84,13 +86,8 @@ export default function Header() {
   return (
     <div className="sticky top-0 z-40 px-4 pt-3 pb-2 pointer-events-none">
       <header className="pointer-events-auto mx-auto max-w-7xl rounded-full bg-[#f7f8fb]/92 backdrop-blur-md border border-neutral-300/70 shadow-sm px-4 sm:px-5 h-14 flex items-center justify-between gap-3">
-        <Link href="/" className="flex items-center gap-2 font-extrabold text-base tracking-tight text-neutral-900 shrink-0">
-          <span className="bg-blue-600 text-white rounded-full p-1.5 flex items-center justify-center shadow-sm shadow-blue-600/25">
-            <ShieldCheck size={16} />
-          </span>
-          <span>
-            TRUST<span className="text-blue-600">CART</span>
-          </span>
+        <Link href="/" className="shrink-0">
+          <TrustCartLogo size={32} />
         </Link>
 
         <nav className="hidden lg:flex items-center gap-1 text-xs font-medium text-neutral-600">
@@ -119,6 +116,7 @@ export default function Header() {
               >
                 {user.displayName} · {user.role.toUpperCase()}
               </Link>
+              <NotificationBell />
               <WalletConnect />
               <button
                 onClick={handleLogout}
@@ -128,12 +126,20 @@ export default function Header() {
               </button>
             </>
           ) : (
-            <Link
-              href="/login"
-              className="btn btn-primary bg-blue-600 hover:bg-blue-700 !py-2 !px-4 text-xs shadow-sm shadow-blue-600/20"
-            >
-              Login / Register
-            </Link>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/register"
+                className="hidden sm:inline-flex items-center rounded-full border border-neutral-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 transition"
+              >
+                Register
+              </Link>
+              <Link
+                href="/login"
+                className="btn btn-primary bg-blue-600 hover:bg-blue-700 !py-2 !px-4 text-xs shadow-sm shadow-blue-600/20"
+              >
+                Login
+              </Link>
+            </div>
           )}
         </div>
       </header>
