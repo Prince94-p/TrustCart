@@ -9,7 +9,8 @@ const ALLOWED_ESCROW_STATUSES = new Set(["SHIPPED", "DELIVERED", "REFUNDED", "DI
 
 export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
   try {
-    const orders = await getAllOrders();
+    const session = getSessionUser();
+    const orders = await getAllOrders(session?.id ?? null);
     const order = orders.find((o) => o.id === params.id);
     if (!order) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
