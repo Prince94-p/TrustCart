@@ -12,6 +12,7 @@ import TrustBadge from "@/components/TrustBadge";
 import ConfirmationModal from "@/components/ConfirmationModal";
 import ProductCard from "@/components/ProductCard";
 import SafeImage from "@/components/SafeImage";
+import ShareProductButton from "@/components/ShareProductButton";
 import { fetchJsonWithWakeup } from "@/lib/backendHealth";
 import { toast } from "sonner";
 import {
@@ -351,12 +352,20 @@ export default function ProductDetailsPage() {
         </div>
 
         <div>
-          <div className="flex flex-wrap items-center gap-2.5 text-xs">
-            <span className="rounded-full bg-neutral-100 px-3 py-1 font-semibold uppercase tracking-wider text-neutral-600">
-              {product.category}
-            </span>
-            <TrustBadge status={product.trustStatus} />
-            <span className="text-neutral-400">{product.stock} in stock</span>
+          <div className="flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="rounded-full bg-neutral-100 px-3 py-1 font-semibold uppercase tracking-wider text-neutral-600">
+                {product.category}
+              </span>
+              <TrustBadge status={product.trustStatus} />
+              <span className="text-neutral-400">{product.stock} in stock</span>
+            </div>
+            <ShareProductButton
+              productId={product.id}
+              productTitle={product.title}
+              sellerName={product.sellerName}
+              inrPrice={product.inrPrice}
+            />
           </div>
 
           <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-900 mt-3">
