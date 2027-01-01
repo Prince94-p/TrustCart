@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { LogOut } from "lucide-react";
+import { LogOut, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
 import WalletConnect from "./WalletConnect";
 import NotificationBell from "./NotificationBell";
 import TrustCartLogo from "./TrustCartLogo";
+import GlobalSearchBar from "./GlobalSearchBar";
 import { SessionUser } from "@/lib/types";
 import { fetchJsonWithWakeup } from "@/lib/backendHealth";
 
@@ -45,10 +46,23 @@ export default function Header() {
   const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState<SessionUser | null>(null);
+  const [cartCount, setCartCount] = useState(0);
 
   const loadSession = () => {
     fetchJsonWithWakeup<{ user?: SessionUser | null }>("/api/auth/session")
-      .then((d) => setUser(d.user || null))
+      .then((d) => {
+        setUser(d.user || null);
+        if (d.user) {
+          fetchJsonWithWakeup<{ items?: { quantity: number }[] }>("/api/cart")
+            .then((c) => {
+              const total = (c.items || []).reduce((sum, i) => sum + (i.quantity || 1), 0);
+              setCartCount(total);
+            })
+            .catch(() => setCartCount(0));
+        } else {
+          setCartCount(0);
+        }
+      })
       .catch(() => {});
   };
 
@@ -90,6 +104,8 @@ export default function Header() {
           <TrustCartLogo size={32} />
         </Link>
 
+        <GlobalSearchBar />
+
         <nav className="hidden lg:flex items-center gap-1 text-xs font-medium text-neutral-600">
           {visibleLinks.map((l) => {
             const active = pathname === l.href;
@@ -115,6 +131,18 @@ export default function Header() {
                 className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 px-3 py-1 text-xs font-semibold hover:bg-blue-100 transition"
               >
                 {user.displayName} · {user.role.toUpperCase()}
+              </Link>
+              <Link
+                href="/cart"
+                aria-label="Shopping Cart"
+                className="relative h-8 w-8 rounded-full border border-neutral-200 bg-white flex items-center justify-center text-neutral-600 hover:text-blue-600 transition"
+              >
+                <ShoppingCart size={14} />
+                {cartCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center">
+                    {cartCount}
+                  </span>
+                )}
               </Link>
               <NotificationBell />
               <WalletConnect />

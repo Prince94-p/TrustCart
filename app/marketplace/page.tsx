@@ -5,20 +5,22 @@ import { useSearchParams } from "next/navigation";
 import { PRODUCT_CATEGORIES, ProductRecord } from "@/lib/types";
 import ProductCard from "@/components/ProductCard";
 import { fetchJsonWithWakeup } from "@/lib/backendHealth";
+import { fuzzySearchProducts } from "@/lib/searchEngine";
 import { toast } from "sonner";
-import { ChevronLeft, ChevronRight, Search, ShieldCheck } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search, ShieldCheck, Sparkles } from "lucide-react";
 
 const PAGE_SIZE = 8;
 
 function MarketplaceContent() {
   const searchParams = useSearchParams();
   const initialCategory = searchParams.get("category") || "All";
+  const initialQuery = searchParams.get("q") || "";
 
   const [products, setProducts] = useState<ProductRecord[]>([]);
   const [wishlistIds, setWishlistIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
 
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [category, setCategory] = useState(initialCategory);
   const [sellerFilter, setSellerFilter] = useState("All");
   const [priceFilter, setPriceFilter] = useState<"all" | "under500" | "500to1500" | "over1500">("all");
@@ -29,6 +31,8 @@ function MarketplaceContent() {
 
   useEffect(() => {
     setCategory(searchParams.get("category") || "All");
+    const qParam = searchParams.get("q");
+    if (qParam !== null) setQuery(qParam);
   }, [searchParams]);
 
   useEffect(() => {
@@ -95,9 +99,14 @@ function MarketplaceContent() {
     [products]
   );
 
+  const searchOutput = useMemo(
+    () => fuzzySearchProducts(query, products),
+    [query, products]
+  );
+
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const list = products.filter((p) => {
+    const baseList = query.trim() ? searchOutput.results : products;
+    const list = baseList.filter((p) => {
       if (verifiedOnly && p.trustStatus !== "verified") return false;
       if (trustFilter !== "all" && p.trustStatus !== trustFilter) return false;
       if (category !== "All" && p.category !== category) return false;
@@ -105,15 +114,13 @@ function MarketplaceContent() {
       if (priceFilter === "under500" && p.inrPrice >= 500) return false;
       if (priceFilter === "500to1500" && (p.inrPrice < 500 || p.inrPrice > 1500)) return false;
       if (priceFilter === "over1500" && p.inrPrice <= 1500) return false;
-      if (!q) return true;
-      return (
-        p.title.toLowerCase().includes(q) ||
-        p.description.toLowerCase().includes(q) ||
-        p.sellerName.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q) ||
-        p.claims.some((c) => c.claimText.toLowerCase().includes(q))
-      );
+      return true;
     });
+
+    if (query.trim() && sortBy === "latest") {
+      // Preserve fuzzy relevance ranking when searching unless user explicitly sorts by price/popularity
+      return list;
+    }
 
     return [...list].sort((a, b) => {
       if (sortBy === "price-asc") return a.inrPrice - b.inrPrice;
@@ -121,7 +128,7 @@ function MarketplaceContent() {
       if (sortBy === "popular") return b.rating * (b.reviewCount + 1) - a.rating * (a.reviewCount + 1);
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
-  }, [products, query, category, sellerFilter, priceFilter, trustFilter, verifiedOnly, sortBy]);
+  }, [products, searchOutput, query, category, sellerFilter, priceFilter, trustFilter, verifiedOnly, sortBy]);
 
   useEffect(() => {
     setPage(1);
@@ -222,6 +229,26 @@ function MarketplaceContent() {
           Verified only
         </button>
       </div>
+
+      {/* Auto Spell Correction Banner */}
+      {query.trim() && searchOutput.spellCorrection.wasCorrected && (
+        <div className="mt-4 rounded-2xl border border-blue-200 bg-blue-50/70 px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+          <span className="flex items-center gap-2 text-neutral-700">
+            <Sparkles size={14} className="text-blue-600 shrink-0" />
+            Showing results for{" "}
+            <button
+              type="button"
+              onClick={() => setQuery(searchOutput.spellCorrection.correctedQuery)}
+              className="font-bold text-blue-700 underline"
+            >
+              {searchOutput.spellCorrection.correctedQuery}
+            </button>{" "}
+            <span className="text-neutral-500">
+              (auto-corrected from &ldquo;{searchOutput.spellCorrection.originalQuery}&rdquo;)
+            </span>
+          </span>
+        </div>
+      )}
 
       {/* Category Pills */}
       <div className="mt-4 flex flex-wrap gap-2 pb-4 border-b border-neutral-200">
