@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { ensureSeeded, getAllProducts, getDb } from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
+import { sanitizeSafeUrl } from "@/lib/security";
 import { ClaimVerificationState, ProductCategory } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -120,12 +121,13 @@ export async function POST(req: NextRequest) {
         now
       );
 
-      const imgUrl =
-        body.imageUrl?.trim() || "https://images.unsplash.com/photo-1587049352851-8d4e89133924?w=900";
+      const safeImg =
+        sanitizeSafeUrl(body.imageUrl, { allowRelative: true, allowImageDataUrl: true }) ||
+        "https://images.unsplash.com/photo-1587049352851-8d4e89133924?w=900";
       db.prepare("INSERT INTO product_images (id, product_id, image_url, sort_order) VALUES (?, ?, ?, 0)").run(
         `img-${productId}`,
         productId,
-        imgUrl
+        safeImg
       );
 
       claims.forEach((c, idx) => {

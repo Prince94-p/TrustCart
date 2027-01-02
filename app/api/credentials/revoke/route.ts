@@ -28,6 +28,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Credential not found" }, { status: 404 });
     }
 
+    if (
+      session.role !== "admin" &&
+      cred.holderDid.toLowerCase() !== session.did.toLowerCase()
+    ) {
+      return NextResponse.json(
+        { error: "Forbidden: you can only revoke your own credentials" },
+        { status: 403 }
+      );
+    }
+
     const now = new Date().toISOString();
     const reason = body.reason?.trim() || "Revoked by issuer/admin authority";
 

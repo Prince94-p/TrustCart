@@ -3,10 +3,19 @@ import { GoogleGenAI } from "@google/genai";
 import { ensureSeeded, getAllCredentials, getOrCreateIssuerKey } from "@/lib/db";
 import { verifyW3CJwtVc } from "@/lib/vc";
 import { readOnChainCredentialStatus } from "@/lib/contracts";
+import { checkRateLimit } from "@/lib/rateLimit";
 import { ClaimVerificationState } from "@/lib/types";
 
 export async function POST(req: NextRequest) {
   try {
+    const rl = checkRateLimit(req, "ai-verify-claims", 8, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `AI verification rate limit reached. Please retry in ${rl.retryAfterSec}s.` },
+        { status: 429 }
+      );
+    }
+
     await ensureSeeded();
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
@@ -27,8 +36,11 @@ export async function POST(req: NextRequest) {
       credentialIds?: string[];
     };
 
-    if (!body.product?.trim()) {
-      return NextResponse.json({ error: "Product name is required" }, { status: 400 });
+    if (!body.product?.trim() || body.product.length > 200) {
+      return NextResponse.json({ error: "Valid product name (max 200 chars) is required" }, { status: 400 });
+    }
+    if (body.description && body.description.length > 3000) {
+      return NextResponse.json({ error: "Description exceeds maximum length" }, { status: 400 });
     }
 
     const allCreds = await getAllCredentials();

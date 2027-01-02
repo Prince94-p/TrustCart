@@ -2,10 +2,21 @@ import { NextRequest, NextResponse } from "next/server";
 import { SiweMessage } from "siwe";
 import { getDb, ensureSeeded } from "@/lib/db";
 import { isAdminWallet, setSessionCookie, upsertWalletUser } from "@/lib/auth";
+import { checkRateLimit } from "@/lib/rateLimit";
 import { UserRole } from "@/lib/types";
+
+const SIWE_NONCE_TTL_MS = 10 * 60 * 1000;
 
 export async function POST(req: NextRequest) {
   try {
+    const rl = checkRateLimit(req, "auth-siwe", 15, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `Too many authentication attempts. Try again in ${rl.retryAfterSec}s.` },
+        { status: 429 }
+      );
+    }
+
     await ensureSeeded();
     const body = (await req.json()) as {
       message?: string;
@@ -23,7 +34,10 @@ export async function POST(req: NextRequest) {
       .prepare("SELECT nonce, created_at FROM siwe_nonces WHERE nonce = ?")
       .get(siweMessage.nonce) as { nonce: string; created_at: number } | undefined;
 
-    if (!nonceRow) {
+    if (!nonceRow || Date.now() - nonceRow.created_at > SIWE_NONCE_TTL_MS) {
+      if (nonceRow) {
+        db.prepare("DELETE FROM siwe_nonces WHERE nonce = ?").run(siweMessage.nonce);
+      }
       return NextResponse.json({ error: "Invalid or expired SIWE nonce" }, { status: 401 });
     }
 

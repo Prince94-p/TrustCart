@@ -3,11 +3,34 @@ import { NextRequest, NextResponse } from "next/server";
 import { ensureSeeded, getAllOrders, getDb, getProductById } from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
 import { toDidPkh } from "@/lib/vc";
+import { verifyOnChainEscrowTx } from "@/lib/onchainVerify";
 
 export async function GET() {
   try {
     const session = getSessionUser();
-    const orders = await getAllOrders(session?.id ?? null);
+    if (!session) {
+      return NextResponse.json({ orders: [], error: "Authentication required" }, { status: 401 });
+    }
+
+    const allOrders = await getAllOrders(session.id);
+    if (session.role === "admin") {
+      return NextResponse.json({ orders: allOrders });
+    }
+
+    const db = getDb();
+    const linkedWallets = db
+      .prepare("SELECT wallet_address FROM wallet_accounts WHERE user_id = ?")
+      .all(session.id) as { wallet_address: string }[];
+    const walletSet = new Set([
+      session.walletAddress.toLowerCase(),
+      ...linkedWallets.map((w) => w.wallet_address.toLowerCase()),
+    ]);
+
+    const orders = allOrders.filter(
+      (o) =>
+        walletSet.has(o.buyerWallet.toLowerCase()) ||
+        walletSet.has(o.sellerWallet.toLowerCase())
+    );
     return NextResponse.json({ orders });
   } catch (err) {
     return NextResponse.json(
@@ -65,26 +88,69 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const db = getDb();
+    const submittedTxHash = body.txHash?.trim();
+
+    if (paymentMode === "onchain" && submittedTxHash) {
+      const dupOrder = db
+        .prepare("SELECT id FROM orders WHERE LOWER(tx_hash) = LOWER(?)")
+        .get(submittedTxHash) as { id: string } | undefined;
+      const dupEtx = db
+        .prepare("SELECT id FROM escrow_transactions WHERE LOWER(tx_hash) = LOWER(?)")
+        .get(submittedTxHash) as { id: string } | undefined;
+
+      if (dupOrder || dupEtx) {
+        return NextResponse.json(
+          { error: "Duplicate transaction: this txHash has already been processed." },
+          { status: 409 }
+        );
+      }
+
+      const verification = await verifyOnChainEscrowTx({
+        txHash: submittedTxHash,
+        expectedEvent: "EscrowCreated",
+      });
+      if (!verification.verified) {
+        return NextResponse.json(
+          { error: verification.reason || "On-chain escrow verification failed" },
+          { status: 400 }
+        );
+      }
+    }
+
     const buyerWallet =
       body.buyerWallet?.trim() ||
       session.walletAddress ||
       "0xBuyer1234567890ABCDEF1234567890ABCDEF1234";
 
+    if (
+      session.role !== "admin" &&
+      product.sellerWallet.toLowerCase() === buyerWallet.toLowerCase()
+    ) {
+      return NextResponse.json(
+        { error: "Sellers cannot purchase their own listings" },
+        { status: 403 }
+      );
+    }
+
     const orderId = `order-${1000 + Math.floor(Math.random() * 9000)}`;
     const onChainOrderId = body.onChainOrderId?.trim() || null;
-    const txHash =
-      body.txHash?.trim() ||
-      `0x${crypto.randomBytes(32).toString("hex")}`;
+    const txHash = submittedTxHash || `0x${crypto.randomBytes(32).toString("hex")}`;
     const now = new Date().toISOString();
 
-    const db = getDb();
     const ephemeralUserId = session.isDemo ? session.id : null;
 
     const createOrderTx = db.transaction(() => {
-      // Double-check product exists inside transaction
-      const productExists = db.prepare("SELECT id FROM products WHERE id = ?").get(product.id);
-      if (!productExists) {
-        throw new Error(`Referenced product '${product.id}' not found`);
+      // Atomic stock check & decrement inside transaction to prevent negative inventory / race conditions
+      const stockUpdate = db
+        .prepare("UPDATE products SET stock = stock - 1 WHERE id = ? AND stock >= 1")
+        .run(product.id);
+      if (stockUpdate.changes === 0) {
+        const exists = db.prepare("SELECT id FROM products WHERE id = ?").get(product.id);
+        if (!exists) {
+          throw new Error(`Referenced product '${product.id}' not found`);
+        }
+        throw new Error("OUT_OF_STOCK");
       }
 
       // Ensure buyer wallet exists in users (upsert buyer record if missing)

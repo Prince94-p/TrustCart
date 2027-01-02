@@ -6,9 +6,18 @@ import { toDidPkh } from "./vc";
 
 const COOKIE_NAME = "trustcart_session";
 const SECRET = process.env.SESSION_SECRET || "trustcart-dev-session-secret-change-in-prod";
+const SESSION_TTL_SEC = 60 * 60 * 24 * 7; // 7 days
+
+interface SignedSessionPayload extends SessionUser {
+  exp?: number;
+}
 
 function signToken(payload: SessionUser): string {
-  const data = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const withExp: SignedSessionPayload = {
+    ...payload,
+    exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SEC,
+  };
+  const data = Buffer.from(JSON.stringify(withExp), "utf8").toString("base64url");
   const sig = crypto.createHmac("sha256", SECRET).update(data).digest("base64url");
   return `${data}.${sig}`;
 }
@@ -23,7 +32,11 @@ export function verifySessionToken(token: string | undefined): SessionUser | nul
   const expectedBuf = Buffer.from(expected);
   if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
   try {
-    return JSON.parse(Buffer.from(data, "base64url").toString("utf8")) as SessionUser;
+    const parsed = JSON.parse(Buffer.from(data, "base64url").toString("utf8")) as SignedSessionPayload;
+    if (typeof parsed.exp === "number" && parsed.exp < Math.floor(Date.now() / 1000)) {
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }

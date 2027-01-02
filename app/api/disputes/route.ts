@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { ensureSeeded, getDb } from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
+import { sanitizeSafeUrl } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 
@@ -95,14 +96,15 @@ export async function POST(req: NextRequest) {
         "INSERT INTO disputes (id, order_id, buyer_id, reason, description, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?)"
       ).run(disputeId, orderId, session.id, reason, description, now, now);
 
-      if (body.evidenceUrl?.trim()) {
+      const safeEvidenceUrl = sanitizeSafeUrl(body.evidenceUrl);
+      if (safeEvidenceUrl) {
         db.prepare(
           "INSERT INTO dispute_evidence (id, dispute_id, file_name, evidence_url, created_at) VALUES (?, ?, ?, ?, ?)"
         ).run(
           `de-${crypto.randomUUID().slice(0, 8)}`,
           disputeId,
           body.evidenceName?.trim() || "Evidence",
-          body.evidenceUrl.trim(),
+          safeEvidenceUrl,
           now
         );
       }

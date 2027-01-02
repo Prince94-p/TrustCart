@@ -61,6 +61,19 @@ export async function PATCH(req: NextRequest) {
     const db = getDb();
     const now = new Date().toISOString();
 
+    if (body.email !== undefined && body.email.trim()) {
+      const normalizedEmail = body.email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        return NextResponse.json({ error: "Invalid email format" }, { status: 400 });
+      }
+      const existingEmail = db
+        .prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ?")
+        .get(normalizedEmail, session.id) as { id: string } | undefined;
+      if (existingEmail) {
+        return NextResponse.json({ error: "Email is already in use by another account" }, { status: 409 });
+      }
+    }
+
     if (body.displayName?.trim() || body.email !== undefined || body.phone !== undefined || body.bio !== undefined) {
       db.prepare(
         `UPDATE users

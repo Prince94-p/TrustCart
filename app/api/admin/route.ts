@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { ensureSeeded, getAllCredentials, getAllOrders, getAllProducts, getDb } from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
 import { toDidPkh } from "@/lib/vc";
+import { isSafeExternalUrl } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +20,9 @@ function assertAdmin() {
 
 async function fetchAmoySyncStatus() {
   const rpcUrl = process.env.NEXT_PUBLIC_AMOY_RPC_URL || "https://rpc-amoy.polygon.technology/";
+  if (!isSafeExternalUrl(rpcUrl)) {
+    return { connected: false, chainId: 80002, blockNumber: null, rpcUrl, error: "Blocked unsafe RPC URL" };
+  }
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
