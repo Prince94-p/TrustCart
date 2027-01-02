@@ -10,7 +10,7 @@ import { executeEscrowActionOnChain } from "@/lib/onchainClient";
 import { OrderRecord } from "@/lib/types";
 import OrderTimeline from "@/components/OrderTimeline";
 import { toast } from "sonner";
-import { ArrowLeft, Copy, ExternalLink, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Copy, ExternalLink, Printer, ShieldCheck, XCircle } from "lucide-react";
 
 export default function OrderEscrowPage() {
   const { id } = useParams<{ id: string }>();
@@ -55,13 +55,13 @@ export default function OrderEscrowPage() {
     loadOrder();
   }, [id]);
 
-  const updateStatus = async (escrowStatus: "SHIPPED" | "DELIVERED" | "REFUNDED" | "DISPUTED") => {
+  const updateStatus = async (escrowStatus: "SHIPPED" | "DELIVERED" | "REFUNDED" | "DISPUTED" | "CANCELLED") => {
     if (!order || updating) return;
     setUpdating(true);
     try {
       let txHash: string | undefined;
 
-      if (order.paymentMode === "onchain" && escrowAddress) {
+      if (order.paymentMode === "onchain" && escrowAddress && escrowStatus !== "CANCELLED") {
         try {
           txHash = await executeEscrowActionOnChain({
             action: escrowStatus,
@@ -201,13 +201,31 @@ export default function OrderEscrowPage() {
       </div>
 
       {/* Buyer Escrow Controls */}
-      <div className="flex flex-wrap gap-3 mt-6">
+      <div className="flex flex-wrap gap-3 mt-6 print:hidden">
         <button
           disabled={updating || (order.escrowStatus !== "SHIPPED" && order.escrowStatus !== "FUNDED")}
           onClick={() => updateStatus("DELIVERED")}
           className="btn btn-primary bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          <ShieldCheck size={16} /> Confirm Delivery & Release Funds
+          <ShieldCheck size={16} /> Confirm Delivery &amp; Release Funds
+        </button>
+
+        {order.escrowStatus === "FUNDED" && order.paymentMode === "simulated" && (
+          <button
+            disabled={updating}
+            onClick={() => updateStatus("CANCELLED")}
+            className="btn btn-secondary text-red-600 border-red-200 hover:bg-red-50 disabled:opacity-50"
+          >
+            <XCircle size={16} /> Cancel Order
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => window.print()}
+          className="btn btn-secondary"
+        >
+          <Printer size={15} /> Print Invoice
         </button>
         <button
           disabled={updating || order.escrowStatus === "DELIVERED" || order.escrowStatus === "REFUNDED"}

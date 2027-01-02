@@ -20,11 +20,15 @@ import {
   ArrowLeft,
   CheckCircle2,
   Copy,
+  MapPin,
+  Minus,
+  Plus,
   ShieldCheck,
   ShoppingCart,
   Sparkles,
   Star,
   Trash2,
+  Truck,
 } from "lucide-react";
 
 const claimBadgeStyle: Record<ClaimVerificationState, string> = {
@@ -90,6 +94,9 @@ export default function ProductDetailsPage() {
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState("");
   const [submittingReview, setSubmittingReview] = useState(false);
+  const [quantity, setQuantity] = useState(1);
+  const [pincode, setPincode] = useState("");
+  const [deliveryInfo, setDeliveryInfo] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -423,7 +430,69 @@ export default function ProductDetailsPage() {
             </div>
           )}
 
-          <div className="mt-6 grid sm:grid-cols-2 gap-3">
+          {/* Pincode Delivery Checker & Quantity */}
+          <div className="card p-4 mt-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-semibold text-neutral-700">
+                <span>Quantity:</span>
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2 py-1">
+                  <button
+                    type="button"
+                    aria-label="Decrease quantity"
+                    onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                    className="h-6 w-6 rounded-full hover:bg-neutral-100 flex items-center justify-center"
+                  >
+                    <Minus size={12} />
+                  </button>
+                  <span className="w-6 text-center font-bold text-neutral-900">{quantity}</span>
+                  <button
+                    type="button"
+                    aria-label="Increase quantity"
+                    onClick={() => setQuantity((q) => Math.min(Math.max(1, Math.min(10, product.stock)), q + 1))}
+                    className="h-6 w-6 rounded-full hover:bg-neutral-100 flex items-center justify-center"
+                  >
+                    <Plus size={12} />
+                  </button>
+                </div>
+              </div>
+              <span className="text-xs font-bold text-neutral-900">
+                Subtotal: ₹{(product.inrPrice * quantity).toLocaleString("en-IN")}
+              </span>
+            </div>
+
+            <div className="pt-2 border-t border-neutral-100 flex flex-wrap items-center gap-2">
+              <MapPin size={14} className="text-blue-600 shrink-0" />
+              <input
+                type="text"
+                maxLength={6}
+                value={pincode}
+                onChange={(e) => setPincode(e.target.value.replace(/\D/g, ""))}
+                placeholder="Enter 6-digit pincode"
+                className="field !w-40 !py-1.5 text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (pincode.length !== 6) {
+                    toast.error("Enter a valid 6-digit Indian pincode");
+                    return;
+                  }
+                  const days = Number(pincode[0]) <= 3 ? "2–3" : "3–5";
+                  setDeliveryInfo(`Free Escrow-Protected Delivery to ${pincode} in ${days} business days`);
+                }}
+                className="btn btn-secondary !py-1.5 !px-3 text-xs"
+              >
+                Check
+              </button>
+              {deliveryInfo && (
+                <p className="w-full text-xs font-semibold text-emerald-700 flex items-center gap-1.5 mt-1">
+                  <Truck size={13} /> {deliveryInfo}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-4 grid sm:grid-cols-2 gap-3">
             <button
               disabled={isRevoked}
               onClick={() => {
@@ -457,14 +526,15 @@ export default function ProductDetailsPage() {
                 const res = await fetch("/api/cart", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ productId: product.id, quantity: 1 }),
+                  body: JSON.stringify({ productId: product.id, quantity }),
                 });
                 const d = await res.json();
                 if (!res.ok) {
                   toast.error(d.error || "Could not add to cart");
                   return;
                 }
-                toast.success("Added to cart");
+                window.dispatchEvent(new Event("trustcart-auth-change"));
+                toast.success(`Added ${quantity} to cart`);
               }}
               className="btn btn-secondary w-full py-3.5 text-sm disabled:opacity-50"
             >
@@ -644,8 +714,36 @@ export default function ProductDetailsPage() {
         </div>
 
         <div className="grid lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-5 card p-6">
-            <h3 className="font-bold text-neutral-900">Write a Review</h3>
+          <div className="lg:col-span-5 space-y-4">
+            {/* Rating Breakdown Bars */}
+            <div className="card p-6 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-3xl font-extrabold text-neutral-900">{product.rating.toFixed(1)} ★</p>
+                  <p className="text-xs text-neutral-500">
+                    {reviews.length > 0 ? `${reviews.length} buyer reviews` : `${product.reviewCount} demo ratings`}
+                  </p>
+                </div>
+              </div>
+              <div className="space-y-1.5 pt-1">
+                {[5, 4, 3, 2, 1].map((star) => {
+                  const count = reviews.filter((r) => r.rating === star).length;
+                  const pct = reviews.length > 0 ? Math.round((count / reviews.length) * 100) : star === 5 ? 70 : star === 4 ? 20 : 10;
+                  return (
+                    <div key={star} className="flex items-center gap-2 text-xs">
+                      <span className="w-7 font-semibold text-neutral-600">{star}★</span>
+                      <div className="flex-1 h-2 rounded-full bg-neutral-200 overflow-hidden">
+                        <div className="h-full bg-amber-400 rounded-full" style={{ width: `${pct}%` }} />
+                      </div>
+                      <span className="w-8 text-right text-neutral-400 font-mono">{pct}%</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="card p-6">
+              <h3 className="font-bold text-neutral-900">Write a Review</h3>
             {sessionUser ? (
               <form onSubmit={submitReview} className="mt-4 space-y-3">
                 <div>
@@ -690,6 +788,7 @@ export default function ProductDetailsPage() {
                 to leave a review.
               </p>
             )}
+            </div>
           </div>
 
           <div className="lg:col-span-7 space-y-3">

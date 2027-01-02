@@ -20,6 +20,19 @@ interface CartItem {
   product: ProductRecord;
 }
 
+interface SavedAddress {
+  id: string;
+  label: string;
+  full_name: string;
+  phone: string;
+  line1: string;
+  city: string;
+  state: string;
+  pincode: string;
+  country: string;
+  is_default: number;
+}
+
 export default function CheckoutPage() {
   const router = useRouter();
   const { address, isConnected } = useAccount();
@@ -31,6 +44,8 @@ export default function CheckoutPage() {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [items, setItems] = useState<CartItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
+  const [saveAddressForFuture, setSaveAddressForFuture] = useState(true);
   const [paymentMode, setPaymentMode] = useState<"onchain" | "simulated">("simulated");
   const [submitting, setSubmitting] = useState(false);
 
@@ -47,10 +62,23 @@ export default function CheckoutPage() {
     Promise.all([
       fetchJsonWithWakeup<{ user?: SessionUser | null }>("/api/auth/session"),
       fetchJsonWithWakeup<{ items?: CartItem[] }>("/api/cart"),
+      fetchJsonWithWakeup<{ addresses?: SavedAddress[] }>("/api/addresses").catch(() => ({ addresses: [] })),
     ])
-      .then(([sData, cData]) => {
+      .then(([sData, cData, aData]) => {
         setUser(sData.user || null);
-        if (sData.user?.displayName) {
+        const addrs = aData.addresses || [];
+        setSavedAddresses(addrs);
+        if (addrs.length > 0) {
+          const def = addrs[0];
+          setShipping({
+            fullName: def.full_name,
+            phone: def.phone,
+            line1: def.line1,
+            city: def.city,
+            state: def.state,
+            pincode: def.pincode,
+          });
+        } else if (sData.user?.displayName) {
           setShipping((prev) => ({ ...prev, fullName: sData.user!.displayName }));
         }
         setItems(cData.items || []);
@@ -129,7 +157,20 @@ export default function CheckoutPage() {
         if (data.order?.id) createdOrderIds.push(data.order.id);
       }
 
+      if (saveAddressForFuture) {
+        await fetch("/api/addresses", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            label: "Checkout",
+            ...shipping,
+            isDefault: savedAddresses.length === 0,
+          }),
+        }).catch(() => {});
+      }
+
       await fetch("/api/cart", { method: "DELETE" });
+      window.dispatchEvent(new Event("trustcart-auth-change"));
       toast.success("Escrow order created!");
       router.push(`/payment/success?orderId=${encodeURIComponent(createdOrderIds[0] || "")}`);
     } catch (err) {
@@ -169,6 +210,33 @@ export default function CheckoutPage() {
         <div className="lg:col-span-7 space-y-6">
           <div className="card p-6 space-y-4">
             <h2 className="font-bold text-lg text-neutral-900">1. Shipping Address</h2>
+            {savedAddresses.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-neutral-500">Saved Addresses</p>
+                <div className="grid sm:grid-cols-2 gap-2">
+                  {savedAddresses.map((addr) => (
+                    <button
+                      key={addr.id}
+                      type="button"
+                      onClick={() =>
+                        setShipping({
+                          fullName: addr.full_name,
+                          phone: addr.phone,
+                          line1: addr.line1,
+                          city: addr.city,
+                          state: addr.state,
+                          pincode: addr.pincode,
+                        })
+                      }
+                      className="rounded-xl border border-neutral-200 bg-neutral-50 hover:border-blue-400 p-3 text-left text-xs transition"
+                    >
+                      <p className="font-bold text-neutral-900">{addr.label} · {addr.full_name}</p>
+                      <p className="text-neutral-600 truncate">{addr.line1}, {addr.city} - {addr.pincode}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="grid sm:grid-cols-2 gap-3">
               <input className="field" required placeholder="Full Name *" value={shipping.fullName} onChange={(e) => setShipping({ ...shipping, fullName: e.target.value })} />
               <input className="field" required placeholder="Phone Number *" value={shipping.phone} onChange={(e) => setShipping({ ...shipping, phone: e.target.value })} />
@@ -179,6 +247,14 @@ export default function CheckoutPage() {
               <input className="field" required placeholder="State *" value={shipping.state} onChange={(e) => setShipping({ ...shipping, state: e.target.value })} />
               <input className="field" required placeholder="Pincode *" value={shipping.pincode} onChange={(e) => setShipping({ ...shipping, pincode: e.target.value })} />
             </div>
+            <label className="flex items-center gap-2 text-xs text-neutral-600 pt-1">
+              <input
+                type="checkbox"
+                checked={saveAddressForFuture}
+                onChange={(e) => setSaveAddressForFuture(e.target.checked)}
+              />
+              Save this address for faster future checkouts
+            </label>
           </div>
 
           <div className="card p-6 space-y-4">
